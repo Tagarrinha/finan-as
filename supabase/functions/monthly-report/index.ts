@@ -315,6 +315,8 @@ const totalSaldo = nwSnap?.valor ?? (accounts || []).reduce((s, a) => s + Number
             subject: `O teu relatório de ${monthName} ${prevYear} 📊`,
             html,
           }),
+        }).catch(() => {
+          throw new Error("Resend request failed");
         });
 
         if (res.ok) {

@@ -353,6 +353,8 @@ serve(async (req) => {
               subject: `Relatório de casal — ${monthName} ${prevYear} 💑`,
               html: html1,
             }),
+          }).catch(() => {
+            throw new Error("Resend request failed");
           });
           if (res1.ok) sent++; else errors++;
         }
@@ -369,6 +371,8 @@ serve(async (req) => {
               subject: `Relatório de casal — ${monthName} ${prevYear} 💑`,
               html: html2,
             }),
+          }).catch(() => {
+            throw new Error("Resend request failed");
           });
           if (res2.ok) sent++; else errors++;
         }

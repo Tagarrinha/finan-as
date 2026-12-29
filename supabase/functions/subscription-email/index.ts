@@ -194,15 +194,16 @@ serve(async (req) => {
         subject: `Plano ${planInfo.name} ativado com sucesso! 🎉`,
         html,
       }),
+    }).catch(() => {
+      throw new Error("Resend request failed");
     });
 
-    const data = await res.json();
     if (!res.ok) {
-      console.error("Resend error:", data);
-      return new Response(JSON.stringify({ error: data }), { status: 500 });
+      console.error("Resend error: status", res.status);
+      return new Response(JSON.stringify({ error: "Email sending failed" }), { status: 500 });
     }
 
-    return new Response(JSON.stringify({ success: true, id: data.id }), {
+    return new Response(JSON.stringify({ success: true }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });
