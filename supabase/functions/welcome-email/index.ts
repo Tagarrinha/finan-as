@@ -4,13 +4,17 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const RESEND_API_KEY = "re_CDJr9QBs_CMnD4n7aNtXJLVdyypxKJSSD";
+const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY");
 const FROM_EMAIL = "hello@myownfintrack.app";
 const APP_NAME = "MyOwnFintrack";
 const APP_URL = "https://myownfintrack.app";
 
 serve(async (req) => {
   try {
+    if (!RESEND_API_KEY) {
+      throw new Error("RESEND_API_KEY is not configured");
+    }
+
     const body = await req.json();
     const record = body.record;
 

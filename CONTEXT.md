@@ -12,7 +12,7 @@
 
 ## Credenciais
 - SUPA_KEY: sb_publishable_GaZqBKcZGXJagV9mLnM1Zw_3Dq3wm6g
-- Resend: re_CDJr9QBs_CMnD4n7aNtXJLVdyypxKJSSD
+- Resend: secret `RESEND_API_KEY` (Supabase Edge Functions Secrets)
 - Stripe Publishable: pk_live_51TYUtgDTJaEAWlCFSRws6jEHtv810WTmKe80ndHcHsz7GXHG1mYWkV6NhbjPMZSYkoE8Cc42e7047vEehwrH2vNw00DkHQNYJo
 - Stripe Price Individual: price_1TYVKGDTJaEAWlCFCVPIU7a0
 - Stripe Price Premium: price_1TYVLwDTJaEAWlCFMU8ZNasn
