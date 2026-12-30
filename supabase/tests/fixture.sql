@@ -71,6 +71,19 @@ create table public.recurring_expenses (
   created_at timestamptz default now(),
   dias_custom integer);
 
+create table public.couple_account (
+  id bigserial primary key,
+  couple_id bigint not null unique references public.couples (id) on delete cascade,
+  saldo numeric(10,2) default 0,
+  contribuicao_user1 numeric(10,2) default 0,
+  contribuicao_user2 numeric(10,2) default 0,
+  updated_at timestamptz default now(),
+  orcamento_mensal numeric default 0);
+
+alter table public.couple_account enable row level security;
+create policy couple_account_members on public.couple_account for all to public
+  using (couple_id in (select couples.id from public.couples
+    where couples.user1_id = auth.uid() or couples.user2_id = auth.uid()));
 alter table public.couples enable row level security;
 alter table public.couple_expenses enable row level security;
 alter table public.couple_recurring_expenses enable row level security;
@@ -113,6 +126,7 @@ insert into public.couple_recurring_expenses (id, couple_id, descricao, valor, c
   (1, 1, 'net', 30, 'casa', 'necessidade', 'mensal', '2027-01-01');
 insert into public.recurring_expenses (id, user_id, descricao, valor, cat, tipo, world, frequencia, proxima_data) values
   (1, u('b'), 'ginásio', 20, 'saude', 'desejo', 'pessoal', 'mensal', '2027-01-01');
+-- O casal 1 fica de propósito sem conta: é o estado que a migration corrige.
 select setval('public.couples_id_seq', 100), setval('public.couple_expenses_id_seq', 100),
   setval('public.couple_recurring_expenses_id_seq', 100), setval('public.recurring_expenses_id_seq', 100);
 insert into public.expenses (user_id, descricao, valor, cat, data, tipo, world, from_couple, couple_expense_id) values

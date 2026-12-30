@@ -347,6 +347,36 @@ revoke all on function public.delete_couple_expense from public, anon;
 grant execute on function public.sync_couple_expense to authenticated;
 grant execute on function public.delete_couple_expense to authenticated;
 
+-- ---------- Conta conjunta criada com o casal ----------
+-- Antes, a app ativava o casal e só depois criava couple_account. Se o segundo
+-- pedido falhasse, o casal ficava ativo sem conta. Agora é uma só transação: se a
+-- conta não puder ser criada, o convite continua pendente e pode ser aceite de novo.
+create or replace function private.create_couple_account()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  insert into public.couple_account (couple_id, saldo, contribuicao_user1, contribuicao_user2)
+  values (new.id, 0, 0, 0)
+  on conflict (couple_id) do nothing;
+  return null;
+end;
+$$;
+revoke all on function private.create_couple_account() from public;
+
+drop trigger if exists create_couple_account on public.couples;
+create trigger create_couple_account
+  after insert or update of status on public.couples
+  for each row when (new.status = 'active')
+  execute function private.create_couple_account();
+
+-- Casais já ativos sem conta. Quem já tem conta não é alterado.
+insert into public.couple_account (couple_id, saldo, contribuicao_user1, contribuicao_user2)
+select id, 0, 0, 0 from public.couples where status = 'active'
+on conflict (couple_id) do nothing;
+
 -- ---------- RPC antiga: fechar já o acesso anónimo ----------
 -- A assinatura não está no repositório, por isso procura-se pelo nome.
 do $$

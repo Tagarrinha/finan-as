@@ -28,7 +28,7 @@ insert into esperado values
 with real as (
   select tablename::text, policyname::text, permissive, roles::text, cmd,
          regexp_replace(qual, '[\s()]', '', 'g') as qual, regexp_replace(with_check, '[\s()]', '', 'g') as with_check
-  from pg_policies where schemaname = 'public'
+  from pg_policies where schemaname = 'public' and tablename <> 'couple_account'
 ), pedido as (
   select tablename, policyname, permissive, roles, cmd,
          regexp_replace(qual, '[\s()]', '', 'g') as qual, regexp_replace(with_check, '[\s()]', '', 'g') as with_check

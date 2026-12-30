@@ -119,8 +119,14 @@ export default function CoupleMode({ userId, userEmail, userName, expCats, accen
     if(error||!data){setInviteErr("Não foi possível aceitar o convite.");return;}
     setInviteErr("");
     setCouple(data as Couple);
-    const {data:acc}=await supabase.from("couple_account").insert({couple_id:couple.id,saldo:0,contribuicao_user1:0,contribuicao_user2:0}).select().single();
-    if(acc) setAccount(acc as CoupleAccount);
+    // A conta conjunta é criada pela base de dados, na mesma transação que ativa o casal
+    const {data:acc,error:accError}=await supabase.from("couple_account").select("*").eq("couple_id",couple.id).single();
+    if(accError||!acc){
+      setSyncMsg("⚠️ Não foi possível carregar a conta conjunta. Atualiza a página.");
+      setTimeout(()=>setSyncMsg(""),5000);
+      return;
+    }
+    setAccount(acc as CoupleAccount);
   }
 
   async function rejectInvite() {

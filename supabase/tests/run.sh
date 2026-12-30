@@ -50,6 +50,7 @@ suite() {
 
   run "$M1"
   run tests/step1.sql
+  run tests/couple_account.sql
   run tests/isolation.sql
   run "$M2"
   run tests/step2.sql

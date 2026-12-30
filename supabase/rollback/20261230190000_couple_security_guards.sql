@@ -5,7 +5,7 @@
 -- falsos. Os convites deixam outra vez de ser visíveis para a pessoa convidada.
 -- De propósito, não repõe allow_couple_expense_insert nem o acesso anónimo a
 -- insert_couple_expense: a app não precisa de nenhum dos dois. O schema private
--- fica, vazio.
+-- fica, vazio. As contas conjuntas já criadas ficam.
 begin;
 drop function if exists public.sync_couple_expense;
 drop function if exists public.delete_couple_expense;
@@ -20,6 +20,8 @@ drop policy if exists couple_expenses_active_members_only on public.couple_expen
 drop policy if exists couples_invitee_select on public.couples;
 drop policy if exists couples_invitee_answer on public.couples;
 drop policy if exists couples_participants_only on public.couples;
+drop trigger if exists create_couple_account on public.couples;
+drop function if exists private.create_couple_account;
 drop trigger if exists guard_couples on public.couples;
 drop function if exists private.guard_couples;
 drop function if exists private.current_email;
