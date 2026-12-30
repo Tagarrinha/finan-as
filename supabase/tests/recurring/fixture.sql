@@ -22,7 +22,8 @@ create table public.recurring_expenses (id bigserial primary key, user_id uuid, 
 create table public.expenses (id bigserial primary key, user_id uuid not null, descricao text,
   valor numeric, cat text, subcat text, data date, tipo text, world text,
   from_couple boolean default false, couple_expense_id bigint);
-create table public.notifications (id bigserial primary key, user_id uuid, couple_id bigint,
+-- couple_id é integer na base de dados real, embora couples.id seja bigint.
+create table public.notifications (id bigserial primary key, user_id uuid, couple_id integer,
   tipo text, mensagem text, lida boolean);
 -- Usada só pela versão antiga da tarefa.
 create function public.insert_couple_expense(p_user1_id uuid, p_user2_id uuid, p_descricao text,

@@ -38,7 +38,7 @@ alter table public.couple_recurring_expenses add column if not exists ultima_exe
 insert into public.expenses (user_id, descricao, valor, cat, subcat, tipo, data, world)
 select r.user_id, r.descricao, r.valor, r.cat, coalesce(r.subcat, ''), r.tipo, current_date, r.world
 from public.recurring_expenses r
-where false and r.ativa and r.proxima_data::date = current_date and exists (
+where false and r.id = 0::bigint and r.ativa and r.proxima_data::date = current_date and exists (
   select 1 from public.expenses e
   where e.user_id = r.user_id and e.descricao = r.descricao and e.data = current_date
     and e.valor = r.valor and e.world = r.world);
@@ -49,7 +49,7 @@ select r.couple_id, c.user1_id, r.descricao, r.valor, r.cat, '', r.tipo, current
        r.split_user1::numeric, r.split_user2::numeric, c.user1_id, r.liquidado_auto
 from public.couple_recurring_expenses r
 join public.couples c on c.id = r.couple_id and c.status = 'active'
-where false and r.ativa and r.proxima_data::date = current_date and exists (
+where false and r.id = 0::bigint and r.ativa and r.proxima_data::date = current_date and exists (
   select 1 from public.couple_expenses e
   where e.couple_id = r.couple_id and e.descricao = r.descricao
     and e.data = current_date and e.valor = r.valor);
@@ -74,7 +74,7 @@ update public.couple_recurring_expenses set proxima_data = current_date where fa
 -- p_due é a data que a tarefa leu. Se outra chamada já avançou a recorrente, a data
 -- deixou de ser essa e não há nada a fazer.
 create or replace function public.process_recurring_expense(
-  p_id public.recurring_expenses.id%type, p_due date, p_today date, p_next date)
+  p_id bigint, p_due date, p_today date, p_next date)
 returns text
 language plpgsql
 set search_path = ''
@@ -118,7 +118,7 @@ $$;
 
 -- ---------- Recorrentes do casal ----------
 create or replace function public.process_couple_recurring_expense(
-  p_id public.couple_recurring_expenses.id%type, p_due date, p_today date, p_next date, p_mensagem text)
+  p_id bigint, p_due date, p_today date, p_next date, p_mensagem text)
 returns text
 language plpgsql
 set search_path = ''
@@ -168,13 +168,15 @@ begin
       (r.couple_id, c.user1_id, r.descricao, r.valor, r.cat, '', r.tipo, p_today, v_split1, v_split2, c.user1_id, r.liquidado_auto)
     returning id into v_expense_id;
 
-    -- Se as cópias falharem, a despesa conjunta também é desfeita.
-    if r.liquidado_auto and c.user1_id is not null and c.user2_id is not null then
+    -- Como insert_couple_expense: sempre a cópia de user1, e a de user2 só se existir.
+    -- Se uma cópia falhar, a despesa conjunta também é desfeita.
+    if r.liquidado_auto then
       insert into public.expenses
         (user_id, descricao, valor, cat, subcat, data, tipo, world, from_couple, couple_expense_id)
       select m.user_id, r.descricao, m.valor, r.cat, '👫 Casal', p_today,
              coalesce(nullif(r.tipo, ''), 'necessidade'), 'pessoal', true, v_expense_id
-      from (values (c.user1_id, v_split1), (c.user2_id, v_split2)) as m (user_id, valor);
+      from (values (1, c.user1_id, v_split1), (2, c.user2_id, v_split2)) as m (membro, user_id, valor)
+      where m.membro = 1 or m.user_id is not null;
     end if;
 
     -- Um aviso que falha não pode impedir o registo da despesa.
@@ -198,10 +200,10 @@ $$;
 
 -- O Supabase dá EXECUTE a anon e authenticated por omissão, por isso não basta
 -- revogar a PUBLIC. Só as Edge Functions, com a service role, podem executar.
-revoke all on function public.process_recurring_expense from public, anon, authenticated;
-revoke all on function public.process_couple_recurring_expense from public, anon, authenticated;
-grant execute on function public.process_recurring_expense to service_role;
-grant execute on function public.process_couple_recurring_expense to service_role;
+revoke all on function public.process_recurring_expense(bigint, date, date, date) from public, anon, authenticated;
+revoke all on function public.process_couple_recurring_expense(bigint, date, date, date, text) from public, anon, authenticated;
+grant execute on function public.process_recurring_expense(bigint, date, date, date) to service_role;
+grant execute on function public.process_couple_recurring_expense(bigint, date, date, date, text) to service_role;
 
 -- A API passa a conhecer já as funções novas.
 notify pgrst, 'reload schema';

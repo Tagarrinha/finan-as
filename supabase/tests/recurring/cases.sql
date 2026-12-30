@@ -79,3 +79,36 @@ alter table notifications add constraint falha check (lida);
 select t_eq('casal: aviso falha, despesa fica', t_as('service_role', $q$select process_couple_recurring_expense(1, '2026-12-30', '2026-12-30', '2027-01-30', 'aviso')$q$), 'created_without_notification');
 select t_eq('casal: despesa e cópias', (select count(*) || ' ' || (select count(*) from expenses) from couple_expenses), '1 2');
 rollback;
+
+-- Casal ativo sem user2: só a cópia e o aviso de user1.
+begin;
+update couples set user2_id = null where id = 1;
+select t_eq('sem user2: cria', t_as('service_role', $q$select process_couple_recurring_expense(1, '2026-12-30', '2026-12-30', '2027-01-30', 'aviso')$q$), 'created');
+select t_eq('sem user2: só a cópia de user1', (select string_agg(right(user_id::text, 1) || valor::float, ',') from expenses), 'a5.005');
+select t_eq('sem user2: só o aviso de user1', (select string_agg(right(user_id::text, 1), ',') from notifications), 'a');
+rollback;
+
+begin;
+update couples set user1_id = null where id = 1;
+select t_eq('sem user1: recusa', t_as('service_role', $q$select process_couple_recurring_expense(1, '2026-12-30', '2026-12-30', '2027-01-30', 'aviso')$q$), '23502');
+select t_eq('sem user1: tudo desfeito', (select count(*) || ' ' || (select count(*) from expenses) from couple_expenses), '0 0');
+rollback;
+
+-- notifications.couple_id (integer) recebe couples.id (bigint).
+begin;
+insert into couples (id, user1_id, user2_id, status) values
+  (2147483647, '00000000-0000-0000-0000-00000000000e', '00000000-0000-0000-0000-00000000000f', 'active'),
+  (2147483648, '00000000-0000-0000-0000-00000000000e', '00000000-0000-0000-0000-00000000000f', 'active');
+insert into couple_recurring_expenses (id, couple_id, descricao, valor, cat, frequencia, proxima_data, liquidado_auto)
+  values (11, 2147483647, 'max', 10, 'casa', 'mensal', '2026-12-30', true), (12, 2147483648, 'acima', 10, 'casa', 'mensal', '2026-12-30', true);
+select t_eq('couple_id: maior integer', t_as('service_role', $q$select process_couple_recurring_expense(11, '2026-12-30', '2026-12-30', '2027-01-30', 'aviso')$q$), 'created');
+select t_eq('couple_id: avisos gravados', (select count(*)::text from notifications where couple_id = 2147483647), '2');
+select t_eq('couple_id: acima de integer, só o aviso falha', t_as('service_role', $q$select process_couple_recurring_expense(12, '2026-12-30', '2026-12-30', '2027-01-30', 'aviso')$q$), 'created_without_notification');
+select t_eq('couple_id: despesas e cópias dos dois casais', (select count(*) || ' ' || (select count(*) from expenses) from couple_expenses), '2 4');
+rollback;
+
+-- Assinaturas e permissões finais.
+select t_eq('assinaturas', (select string_agg(oid::regprocedure::text, ' ' order by proname) from pg_proc where proname like 'process\_%'),
+  'process_couple_recurring_expense(bigint,date,date,date,text) process_recurring_expense(bigint,date,date,date)');
+select t_eq('permissões de ' || r, (select string_agg(has_function_privilege(r, oid, 'execute')::text, ' ') from pg_proc where proname like 'process\_%'), w)
+from (values ('anon', 'false false'), ('authenticated', 'false false'), ('service_role', 'true true')) as x (r, w);
