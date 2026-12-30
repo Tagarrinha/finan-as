@@ -22,6 +22,7 @@ create table public.couple_expenses (id bigserial primary key,
   split_user2 numeric, pago_por uuid, liquidado boolean default false);
 create table public.couple_recurring_expenses (id bigserial primary key,
   couple_id bigint references public.couples on delete cascade, descricao text, liquidado_auto boolean);
+create table public.recurring_expenses (id bigserial primary key, user_id uuid, valor numeric);
 create table public.expenses (id bigserial primary key, user_id uuid not null, descricao text,
   valor numeric, cat text, subcat text, data date, tipo text, world text,
   from_couple boolean default false, couple_expense_id bigint);
@@ -29,10 +30,12 @@ create table public.expenses (id bigserial primary key, user_id uuid not null, d
 alter table public.couples enable row level security;
 alter table public.couple_expenses enable row level security;
 alter table public.couple_recurring_expenses enable row level security;
+alter table public.recurring_expenses enable row level security;
 alter table public.expenses enable row level security;
 create policy aberta on public.couples for all using (true) with check (true);
 create policy aberta on public.couple_expenses for all using (true) with check (true);
 create policy aberta on public.couple_recurring_expenses for all using (true) with check (true);
+create policy aberta on public.recurring_expenses for all using (true) with check (true);
 create policy aberta on public.expenses for all using (true) with check (true);
 create policy allow_couple_expense_insert on public.expenses for insert with check (from_couple = true);
 

@@ -9,6 +9,7 @@ drop function if exists private.lock_couple_expense;
 drop policy if exists expenses_own_select on public.expenses;
 drop policy if exists expenses_own_insert on public.expenses;
 drop policy if exists expenses_own_update on public.expenses;
+drop policy if exists recurring_expenses_own_only on public.recurring_expenses;
 drop policy if exists couple_recurring_active_members_only on public.couple_recurring_expenses;
 drop policy if exists couple_expenses_active_members_only on public.couple_expenses;
 drop policy if exists couples_participants_only on public.couples;

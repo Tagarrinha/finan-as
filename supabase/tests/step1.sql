@@ -19,6 +19,14 @@ select t_eq('estranho: alterar couple_expenses', t_as('9', 'update couple_expens
 select t_eq('estranho: apagar couple_expenses', t_as('9', 'delete from couple_expenses'), 'ok:0');
 select t_eq('estranho: criar couple_expenses', t_as('9', 'insert into couple_expenses (couple_id) values (1)'), '42501');
 select t_eq('estranho: recorrente noutro casal', t_as('9', 'insert into couple_recurring_expenses (couple_id, liquidado_auto) values (1, true)'), '42501');
+select t_eq('estranho: recorrente pessoal em conta alheia', t_as('9', $q$insert into recurring_expenses (user_id, valor) values ('00000000-0000-0000-0000-00000000000b', 1)$q$), '42501');
+select t_eq('recorrente pessoal: criar', t_as('b', $q$insert into recurring_expenses (user_id, valor) values ('00000000-0000-0000-0000-00000000000b', 1) returning *$q$), 'ok:1');
+select t_eq('recorrente pessoal: passar para conta alheia', t_as('b', $q$update recurring_expenses set user_id = '00000000-0000-0000-0000-00000000000a'$q$), '42501');
+select t_eq('recorrente pessoal: alterar', t_as('b', 'update recurring_expenses set valor = 2'), 'ok:1');
+select t_eq('estranho: apagar recorrentes alheias', t_as('9', 'delete from recurring_expenses'), 'ok:0');
+select t_eq('recorrente pessoal: apagar', t_as('b', 'delete from recurring_expenses'), 'ok:1');
+select t_eq('membro: criar recorrente do casal', t_as('a', 'with n as (insert into couple_recurring_expenses (couple_id) values (1) returning id) select * from n'), 'ok:1');
+select t_eq('membro: recorrente mudada para casal alheio', t_as('a', 'update couple_recurring_expenses set couple_id = 2'), '42501');
 select t_eq('estranho: apagar casal', t_as('9', 'delete from couples'), 'ok:0');
 select t_eq('estranho: ler casais', t_as('9', 'select * from couples'), 'ok:0');
 select t_eq('estranho: helper interno', t_as('9', 'select private.lock_couple_expense(1)'), '42501');

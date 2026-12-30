@@ -5,12 +5,15 @@
 
 begin;
 
+-- Se outra operação estiver a usar as tabelas, desiste em vez de bloquear a app.
+set local lock_timeout = '5s';
+
 -- ---------- Verificações prévias ----------
 do $$
 declare
   t text;
 begin
-  foreach t in array array['couples', 'couple_expenses', 'couple_recurring_expenses', 'expenses'] loop
+  foreach t in array array['couples', 'couple_expenses', 'couple_recurring_expenses', 'expenses', 'recurring_expenses'] loop
     if to_regclass('public.' || t) is null then
       raise exception 'Falta a tabela public.%', t;
     end if;
@@ -18,7 +21,31 @@ begin
       raise exception 'RLS desligado em public.%: rever as políticas antes de continuar', t;
     end if;
   end loop;
+
+  -- Esta migration remove allow_couple_expense_insert. Tem de existir outra regra
+  -- que deixe cada pessoa criar as suas despesas.
+  if not exists (
+    select 1 from pg_policy
+    where polrelid = 'public.expenses'::regclass
+      and polpermissive
+      and polcmd in ('a', '*')
+      and polname <> 'allow_couple_expense_insert'
+      and (0 = any (polroles) or 'authenticated'::regrole = any (polroles))
+  ) then
+    raise exception 'Sem allow_couple_expense_insert, ninguém conseguiria criar despesas pessoais';
+  end if;
 end $$;
+
+-- Não insere nada (where false). Falha já aqui se faltar uma coluna ou se os tipos
+-- não forem compatíveis com o que sync_couple_expense vai inserir.
+insert into public.expenses
+  (user_id, descricao, valor, cat, subcat, data, tipo, world, from_couple, couple_expense_id)
+select m.user_id, e.descricao, m.valor, e.cat, '👫 Casal', e.data,
+       coalesce(nullif(e.tipo, ''), 'necessidade'), 'pessoal', true, e.id
+from public.couple_expenses e
+join public.couples c on c.id = e.couple_id
+cross join lateral (values (c.user1_id, e.split_user1), (c.user2_id, e.split_user2)) as m (user_id, valor)
+where false;
 
 -- ---------- Quem é membro ativo de um casal ----------
 -- Fica num schema que a API não expõe. SECURITY DEFINER para não depender das
@@ -139,6 +166,14 @@ create policy couple_recurring_active_members_only on public.couple_recurring_ex
   as restrictive for all to anon, authenticated
   using (private.is_active_couple_member(couple_id))
   with check (private.is_active_couple_member(couple_id));
+
+-- O mesmo para as recorrentes pessoais: personal-recurring-auto cria despesas na
+-- conta que estiver em user_id, também com service role.
+drop policy if exists recurring_expenses_own_only on public.recurring_expenses;
+create policy recurring_expenses_own_only on public.recurring_expenses
+  as restrictive for all to anon, authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
 
 -- expenses: cada pessoa só lê, cria e altera as suas. O DELETE fica para o passo 2,
 -- porque a app publicada ainda pode apagar daqui a cópia do parceiro.
@@ -264,13 +299,20 @@ do $$
 declare
   f regprocedure;
   n int := 0;
+  v_authenticated boolean;
 begin
   for f in
     select p.oid::regprocedure from pg_proc p
     where p.pronamespace = 'public'::regnamespace and p.proname = 'insert_couple_expense'
   loop
+    -- Mantém o acesso de quem tem conta só se ainda existir: repetir este ficheiro
+    -- depois do passo 2 não pode reabrir a RPC.
+    v_authenticated := has_function_privilege('authenticated', f, 'execute');
     execute format('revoke all on function %s from public, anon', f);
-    execute format('grant execute on function %s to authenticated, service_role', f);
+    execute format('grant execute on function %s to service_role', f);
+    if v_authenticated then
+      execute format('grant execute on function %s to authenticated', f);
+    end if;
     n := n + 1;
   end loop;
   if n = 0 then
