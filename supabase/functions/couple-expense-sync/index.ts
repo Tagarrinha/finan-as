@@ -26,14 +26,35 @@ serve(async (req) => {
     const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
 
     if (delete_only) {
-      await supabase.from("expenses").delete().eq("couple_expense_id", couple_expense_id);
+      const { error: deleteError, status: deleteStatus } = await supabase
+        .from("expenses")
+        .delete()
+        .eq("couple_expense_id", couple_expense_id);
+
+      if (deleteError) {
+        console.error("Delete synced expenses failed: code", deleteError.code, "status", deleteStatus);
+        return new Response(JSON.stringify({ error: "Internal error" }), {
+          status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
       return new Response(JSON.stringify({ success: true, deleted: true }), {
         status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
     if (force_resync) {
-      await supabase.from("expenses").delete().eq("couple_expense_id", couple_expense_id);
+      const { error: deleteError, status: deleteStatus } = await supabase
+        .from("expenses")
+        .delete()
+        .eq("couple_expense_id", couple_expense_id);
+
+      if (deleteError) {
+        console.error("Delete before resync failed: code", deleteError.code, "status", deleteStatus);
+        return new Response(JSON.stringify({ error: "Internal error" }), {
+          status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
     }
 
     const { data: expense, error: expError } = await supabase
@@ -100,10 +121,11 @@ serve(async (req) => {
       }] : []),
     ];
 
-    const { error: insertError } = await supabase.from("expenses").insert(rows);
+    const { error: insertError, status: insertStatus } = await supabase.from("expenses").insert(rows);
 
     if (insertError) {
-      return new Response(JSON.stringify({ error: insertError.message }), {
+      console.error("Insert synced expenses failed: code", insertError.code, "status", insertStatus);
+      return new Response(JSON.stringify({ error: "Internal error" }), {
         status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
@@ -113,7 +135,8 @@ serve(async (req) => {
     });
 
   } catch (err) {
-    return new Response(JSON.stringify({ error: String(err) }), {
+    console.error("Function error:", err instanceof Error ? err.name : "unknown");
+    return new Response(JSON.stringify({ error: "Internal error" }), {
       status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
