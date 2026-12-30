@@ -1,6 +1,7 @@
 -- Põe os dois comandos do pg_cron a enviar também o segredo x-cron-secret.
--- Mantém horários, nomes, URL e a chave que já vai em Authorization. Tira essa chave
--- do texto do comando e guarda-a no Vault. Não mostra nenhum valor.
+-- Antes: criar no Vault o segredo cron_authorization com a chave anon do projeto
+-- (Settings > API Keys, sem "Bearer"). Substitui a chave service_role que está hoje
+-- escrita nos comandos. Mantém horários, nomes e URL. Não mostra nenhum valor.
 -- As funções publicadas hoje ignoram o cabeçalho novo, por isso pode ser aplicado
 -- antes do deploy. Ou muda os dois comandos, ou nenhum. Pode ser repetido.
 --
@@ -8,7 +9,7 @@
 do $$
 declare
   v_jobs int;
-  v_keys text[];
+  v_payload text;
   j record;
   v_url text;
 begin
@@ -17,13 +18,16 @@ begin
     raise exception 'Esperava 2 tarefas no pg_cron, encontrei %', v_jobs;
   end if;
 
-  if not exists (select 1 from vault.decrypted_secrets where name = 'cron_authorization') then
-    select array_agg(distinct substring(command from 'Bearer\s+(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)'))
-      into v_keys from cron.job where command ~ '(couple|personal)-recurring-auto';
-    if cardinality(v_keys) <> 1 or v_keys[1] is null then
-      raise exception 'Não encontrei uma única chave em Authorization nos dois comandos: adaptar à mão';
-    end if;
-    perform vault.create_secret(v_keys[1], 'cron_authorization', 'Chave que o pg_cron envia em Authorization');
+  -- A chave só serve para passar o verify_jwt, por isso basta a anon, que é pública.
+  -- A service_role dá acesso total aos dados e não deve andar em pedidos HTTP.
+  select split_part(decrypted_secret, '.', 2) into v_payload
+  from vault.decrypted_secrets where name = 'cron_authorization';
+  if v_payload is null then
+    raise exception 'Cria primeiro no Vault o segredo cron_authorization, com a chave anon do projeto';
+  end if;
+  v_payload := rpad(translate(v_payload, '-_', '+/'), (ceil(length(v_payload) / 4.0) * 4)::int, '=');
+  if convert_from(decode(v_payload, 'base64'), 'utf8')::jsonb ->> 'role' is distinct from 'anon' then
+    raise exception 'O segredo cron_authorization não tem a chave anon';
   end if;
 
   if not exists (select 1 from vault.decrypted_secrets where name = 'cron_secret') then

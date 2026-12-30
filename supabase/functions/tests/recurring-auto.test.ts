@@ -102,8 +102,13 @@ for (const f of FNS) {
       const r = await run(f, ok, headers);
       equal([r.status, r.body], [401, '{"error":"Unauthorized"}'], "resposta");
       equal(r.calls, [], "não toca na base de dados");
+      equal(r.logs, "Unauthorized call", "logs");
     });
   }
+  Deno.test(`${f.name} aceita CRON_SECRET colado com mudança de linha`, async () => {
+    const r = await run(f, { [f.due]: [] }, { "x-cron-secret": CRON }, `${CRON}\n`);
+    equal(r.status, 200, "status");
+  });
   for (const [name, secret, sent] of [["ausente", null, ""], ["vazio", "", ""], ["curto", "abc", "abc"]] as const) {
     Deno.test(`${f.name} recusa todos se CRON_SECRET estiver ${name}`, async () => {
       const r = await run(f, ok, { "x-cron-secret": sent }, secret);

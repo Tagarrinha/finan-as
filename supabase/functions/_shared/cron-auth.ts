@@ -10,7 +10,7 @@ const digest = async (text: string) =>
 
 // Devolve null se o pedido vier do pg_cron, ou a resposta a dar se não vier.
 export async function rejectUnlessCron(req: Request): Promise<Response | null> {
-  const expected = Deno.env.get("CRON_SECRET") ?? "";
+  const expected = (Deno.env.get("CRON_SECRET") ?? "").trim();
   if (expected.length < MIN_LENGTH) {
     // Sem segredo configurado, ninguém entra.
     console.error("CRON_SECRET missing or too short");
@@ -19,10 +19,15 @@ export async function rejectUnlessCron(req: Request): Promise<Response | null> {
 
   // Comparar resumos do mesmo tamanho, sem parar na primeira diferença, não
   // revela pelo tempo de resposta quantos caracteres estavam certos.
+  // Os cabeçalhos chegam sem espaços nas pontas, por isso o trim() acima evita que
+  // um segredo colado com uma mudança de linha pare as tarefas.
   const [a, b] = await Promise.all([digest(req.headers.get(CRON_HEADER) ?? ""), digest(expected)]);
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
   if (diff === 0) return null;
 
+  // O pg_cron dá a tarefa como feita mesmo com 401: sem isto, uma configuração
+  // errada não deixaria rasto.
+  console.error("Unauthorized call");
   return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 });
 }

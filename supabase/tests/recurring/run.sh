@@ -15,6 +15,13 @@ sql() { "$PG_BIN/psql" -X -q -At -h "$D" -U postgres -v ON_ERROR_STOP=1 "$@"; }
 run() { sql -f "$1" 2>&1 >/dev/null | sed -E 's/^psql:[^ ]+ //; s/^NOTICE:  //'; }
 
 run fixture.sql
+
+# Sem as permissões de que as funções precisam, a migration para sem mudar nada.
+sql -c 'revoke update on couples from service_role'
+if run "$M"; then echo "FALHOU: a migration devia parar"; exit 1; fi
+[ -z "$(sql -c "select 1 from pg_proc where proname = 'process_recurring_expense'")" ]
+sql -c 'grant update on couples to service_role'
+echo "ok  a migration para se faltar uma permissão"
 run "$M"
 run cases.sql
 

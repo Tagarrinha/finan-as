@@ -8,6 +8,26 @@ begin;
 -- Se outra operação estiver a usar as tabelas, desiste em vez de bloquear a app.
 set local lock_timeout = '5s';
 
+-- As funções correm com as permissões da service role, incluindo trancar linhas.
+do $$
+declare
+  v record;
+begin
+  for v in
+    select t, p from (values
+      ('recurring_expenses', 'SELECT'), ('recurring_expenses', 'UPDATE'),
+      ('couple_recurring_expenses', 'SELECT'), ('couple_recurring_expenses', 'UPDATE'),
+      ('couples', 'SELECT'), ('couples', 'UPDATE'),
+      ('expenses', 'SELECT'), ('expenses', 'INSERT'),
+      ('couple_expenses', 'SELECT'), ('couple_expenses', 'INSERT'),
+      ('notifications', 'INSERT')) as x (t, p)
+  loop
+    if not has_table_privilege('service_role', 'public.' || v.t, v.p) then
+      raise exception 'A service role não tem % em public.%', v.p, v.t;
+    end if;
+  end loop;
+end $$;
+
 -- Último dia em que a tarefa tratou a recorrente. Garante no máximo uma despesa por
 -- dia, também nas recorrentes com várias datas em atraso.
 alter table public.recurring_expenses add column if not exists ultima_execucao date;
@@ -43,6 +63,9 @@ join public.couples c on c.id = r.couple_id
 join public.couple_expenses e on e.couple_id = c.id
 cross join lateral (values (c.user1_id, r.split_user1::numeric), (c.user2_id, r.split_user2::numeric)) as m (user_id, valor)
 where false;
+
+insert into public.notifications (user_id, couple_id, tipo, mensagem, lida)
+select c.user1_id, c.id, 'recorrente_auto', ''::text, false from public.couples c where false;
 
 update public.recurring_expenses set proxima_data = current_date where false;
 update public.couple_recurring_expenses set proxima_data = current_date where false;
@@ -179,5 +202,8 @@ revoke all on function public.process_recurring_expense from public, anon, authe
 revoke all on function public.process_couple_recurring_expense from public, anon, authenticated;
 grant execute on function public.process_recurring_expense to service_role;
 grant execute on function public.process_couple_recurring_expense to service_role;
+
+-- A API passa a conhecer já as funções novas.
+notify pgrst, 'reload schema';
 
 commit;
