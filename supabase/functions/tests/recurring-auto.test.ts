@@ -189,3 +189,12 @@ Deno.test("couple-recurring-auto: aviso falhado fica registado e a despesa conta
   equal(JSON.parse(r.body), { success: true, processed: 1, errors: 0 }, "resposta");
   includes(r.logs, "Error notifying recurring r1");
 });
+
+Deno.test("couple-recurring-auto: por liquidar, o aviso diz que aguarda liquidação", async () => {
+  const f = FNS[0];
+  for (const liquidado_auto of [false, null]) {
+    const r = await run(f, { [f.due]: [{ ...ITEM, liquidado_auto }], [f.rpc]: "created" });
+    equal(r.calls, [f.due, f.rpc], "chamadas");
+    equal(String(r.bodies[0].p_mensagem).replace(/\s/g, " "), "🔄 SENTINEL_DESC (aguarda liquidação) — 10,00 €", "aviso");
+  }
+});

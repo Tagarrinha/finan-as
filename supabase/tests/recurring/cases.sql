@@ -112,3 +112,23 @@ select t_eq('assinaturas', (select string_agg(oid::regprocedure::text, ' ' order
   'process_couple_recurring_expense(bigint,date,date,date,text) process_recurring_expense(bigint,date,date,date)');
 select t_eq('permissões de ' || r, (select string_agg(has_function_privilege(r, oid, 'execute')::text, ' ') from pg_proc where proname like 'process\_%'), w)
 from (values ('anon', 'false false'), ('authenticated', 'false false'), ('service_role', 'true true')) as x (r, w);
+
+-- ---------- liquidado_auto = false: nada nas contas pessoais até alguém liquidar ----------
+begin;
+select t_eq('por liquidar: cria', t_as('service_role', $q$select process_couple_recurring_expense(2, '2026-12-30', '2026-12-30', '2027-01-30', 'aguarda')$q$), 'created');
+select t_eq('por liquidar: despesa certa', (select concat_ws('|', couple_id, right(created_by::text, 1), descricao, valor, cat, subcat, tipo, data, split_user1, split_user2, right(pago_por::text, 1), liquidado) from couple_expenses), '1|a|luz|10|casa||desejo|2026-12-30|6|4|a|f');
+select t_eq('por liquidar: avisa os dois, sem cópias, data avançada', (select count(*) || ' ' || (select count(*) from expenses) || ' ' || (select proxima_data from couple_recurring_expenses where id = 2) from notifications where mensagem = 'aguarda'), '2 0 2027-01-30');
+-- O que a app faz em "liquidar": marca a despesa e chama insert_couple_expense.
+update couple_expenses set liquidado = true;
+select insert_couple_expense(c.user1_id, c.user2_id, e.descricao, e.split_user1, e.split_user2, e.cat, e.data, coalesce(nullif(e.tipo, ''), 'necessidade'), e.id)
+from couple_expenses e join couples c on c.id = e.couple_id;
+select t_eq('liquidação manual: uma cópia por membro, ligada à despesa', (select string_agg(concat_ws('|', right(user_id::text, 1), descricao, valor, data, tipo, from_couple, couple_expense_id = (select id from couple_expenses)), ',' order by user_id) from expenses), 'a|luz|6|2026-12-30|desejo|t|t,b|luz|4|2026-12-30|desejo|t|t');
+select t_eq('liquidação manual: a tarefa não volta a criar', t_as('service_role', $q$select process_couple_recurring_expense(2, '2027-01-30', '2026-12-30', '2027-02-28', 'aguarda')$q$), 'skipped');
+select t_eq('liquidação manual: continua uma despesa e duas cópias', (select count(*) || ' ' || (select count(*) from expenses) from couple_expenses), '1 2');
+rollback;
+
+begin;
+update couple_recurring_expenses set liquidado_auto = null where id = 2;
+select t_eq('liquidado_auto vazio: cria', t_as('service_role', $q$select process_couple_recurring_expense(2, '2026-12-30', '2026-12-30', '2027-01-30', 'aguarda')$q$), 'created');
+select t_eq('liquidado_auto vazio: fica por liquidar, sem cópias', (select (liquidado is not true) || ' ' || (select count(*) from expenses) from couple_expenses), 'true 0');
+rollback;
