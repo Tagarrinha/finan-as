@@ -24,15 +24,15 @@ serve(async (req) => {
     const today = new Date().toISOString().slice(0, 10);
 
     // Busca todas as recorrentes conjuntas vencidas e ativas
-    const { data: dueItems, error } = await supabase
+    const { data: dueItems, error, status } = await supabase
       .from("couple_recurring_expenses")
       .select("*, couples(user1_id, user2_id)")
       .eq("ativa", true)
       .lte("proxima_data", today);
 
     if (error) {
-      console.error("Error fetching due items:", error);
-      return new Response(JSON.stringify({ error: error.message }), { status: 500 });
+      console.error("Error fetching due items: code", error.code, "status", status);
+      return new Response(JSON.stringify({ error: "Internal error" }), { status: 500 });
     }
 
     if (!dueItems?.length) {
@@ -71,7 +71,7 @@ serve(async (req) => {
         }
 
         // Cria a despesa conjunta
-        const { data: expense, error: expError } = await supabase
+        const { data: expense, error: expError, status: expStatus } = await supabase
           .from("couple_expenses")
           .insert({
             couple_id: r.couple_id,
@@ -91,14 +91,14 @@ serve(async (req) => {
           .single();
 
         if (expError) {
-          console.error(`Error creating expense for recurring ${r.id}:`, expError);
+          console.error(`Error creating expense for recurring ${r.id}: code`, expError.code, "status", expStatus);
           errors++;
           continue;
         }
 
         // Se liquidado_auto, sincroniza para contas pessoais
         if (r.liquidado_auto && expense && couple.user1_id && couple.user2_id) {
-          const { error: syncError } = await supabase.rpc("insert_couple_expense", {
+          const { error: syncError, status: syncStatus } = await supabase.rpc("insert_couple_expense", {
             p_user1_id: couple.user1_id,
             p_user2_id: couple.user2_id,
             p_descricao: r.descricao,
@@ -111,7 +111,7 @@ serve(async (req) => {
           });
 
           if (syncError) {
-            console.error(`Error syncing expense ${expense.id}:`, syncError);
+            console.error(`Error syncing expense for recurring ${r.id}: code`, syncError.code, "status", syncStatus);
           }
         }
 
@@ -131,10 +131,10 @@ serve(async (req) => {
           .eq("id", r.id);
 
         processed++;
-        console.log(`Processed recurring ${r.id}: ${r.descricao}`);
+        console.log(`Processed recurring ${r.id}`);
 
       } catch (itemErr) {
-        console.error(`Error processing item ${r.id}:`, itemErr);
+        console.error(`Error processing item ${r.id}:`, itemErr instanceof Error ? itemErr.name : "unknown");
         errors++;
       }
     }
@@ -145,7 +145,7 @@ serve(async (req) => {
     );
 
   } catch (err) {
-    console.error("Function error:", err);
-    return new Response(JSON.stringify({ error: String(err) }), { status: 500 });
+    console.error("Function error:", err instanceof Error ? err.name : "unknown");
+    return new Response(JSON.stringify({ error: "Internal error" }), { status: 500 });
   }
 });

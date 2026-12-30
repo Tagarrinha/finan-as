@@ -24,15 +24,15 @@ serve(async (req) => {
     const today = new Date().toISOString().slice(0, 10);
 
     // Busca todas as recorrentes pessoais vencidas e ativas
-    const { data: dueItems, error } = await supabase
+    const { data: dueItems, error, status } = await supabase
       .from("recurring_expenses")
       .select("*")
       .eq("ativa", true)
       .lte("proxima_data", today);
 
     if (error) {
-      console.error("Error fetching due items:", error);
-      return new Response(JSON.stringify({ error: error.message }), { status: 500 });
+      console.error("Error fetching due items: code", error.code, "status", status);
+      return new Response(JSON.stringify({ error: "Internal error" }), { status: 500 });
     }
 
     if (!dueItems?.length) {
@@ -65,7 +65,7 @@ serve(async (req) => {
         }
 
         // Cria a despesa pessoal
-        const { error: expError } = await supabase
+        const { error: expError, status: expStatus } = await supabase
           .from("expenses")
           .insert({
             user_id: r.user_id,
@@ -79,7 +79,7 @@ serve(async (req) => {
           });
 
         if (expError) {
-          console.error(`Error creating expense for recurring ${r.id}:`, expError);
+          console.error(`Error creating expense for recurring ${r.id}: code`, expError.code, "status", expStatus);
           errors++;
           continue;
         }
@@ -92,10 +92,10 @@ serve(async (req) => {
           .eq("id", r.id);
 
         processed++;
-        console.log(`Processed personal recurring ${r.id}: ${r.descricao} for user ${r.user_id}`);
+        console.log(`Processed personal recurring ${r.id}`);
 
       } catch (itemErr) {
-        console.error(`Error processing item ${r.id}:`, itemErr);
+        console.error(`Error processing item ${r.id}:`, itemErr instanceof Error ? itemErr.name : "unknown");
         errors++;
       }
     }
@@ -106,7 +106,7 @@ serve(async (req) => {
     );
 
   } catch (err) {
-    console.error("Function error:", err);
-    return new Response(JSON.stringify({ error: String(err) }), { status: 500 });
+    console.error("Function error:", err instanceof Error ? err.name : "unknown");
+    return new Response(JSON.stringify({ error: "Internal error" }), { status: 500 });
   }
 });
