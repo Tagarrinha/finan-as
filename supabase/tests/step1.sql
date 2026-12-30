@@ -14,6 +14,7 @@ select t_eq('estranho: sync', t_as('9', 'select sync_couple_expense(1)'), 'PT404
 select t_eq('estranho: sync de ID inexistente, mesma resposta', t_as('9', 'select sync_couple_expense(999)'), 'PT404');
 select t_eq('estranho: delete', t_as('9', 'select delete_couple_expense(1)'), 'PT404');
 select t_eq('estranho: inserir em conta alheia', t_as('9', $q$insert into expenses (user_id, from_couple) values ('00000000-0000-0000-0000-00000000000b', true)$q$), '42501');
+select t_eq('membro: passar uma despesa sua para a conta do outro', t_as('a', $q$update expenses set user_id = '00000000-0000-0000-0000-00000000000b' where user_id = '00000000-0000-0000-0000-00000000000a'$q$), '42501');
 select t_eq('estranho: alterar expenses alheias', t_as('9', 'update expenses set valor = 0'), 'ok:0');
 select t_eq('estranho: alterar couple_expenses', t_as('9', 'update couple_expenses set valor = 0'), 'ok:0');
 select t_eq('estranho: apagar couple_expenses', t_as('9', 'delete from couple_expenses'), 'ok:0');
@@ -63,10 +64,27 @@ select t_eq('membro: criar despesa conjunta', t_as('a', $q$insert into couple_ex
 select t_eq('membro: criar recorrente', t_as('b', 'insert into couple_recurring_expenses (couple_id) values (1) returning *'), 'ok:1');
 select t_eq('membro: delete', t_as('b', 'select delete_couple_expense(2)'), 'ok:1');
 select t_eq('despesa pessoal: criar', t_as('b', $q$insert into expenses (user_id, valor) values ('00000000-0000-0000-0000-00000000000b', 1) returning *$q$), 'ok:1');
+select t_eq('despesa pessoal: apagar no passo 1', t_as('b', 'delete from expenses where valor = 1'), 'ok:1');
 select t_eq('despesa pessoal: alterar', t_as('b', 'update expenses set valor = 98 where valor = 99'), 'ok:1');
+select t_eq('convite: a própria pessoa vê só o seu', t_as('f', 'select * from couples'), 'ok:1');
+select t_eq('convite: outra pessoa não o vê', t_as('9', 'select * from couples where id = 3'), 'ok:0');
+select t_eq('convite: membro de outro casal não o vê', t_as('a', 'select * from couples where id <> 1'), 'ok:0');
+select t_eq('convite: outra pessoa não o aceita', t_as('9', $q$update couples set user2_id = '00000000-0000-0000-0000-000000000009', status = 'active' where id = 3$q$), 'ok:0');
+select t_eq('convite: outra pessoa não o rejeita', t_as('9', $q$update couples set status = 'rejected' where id = 3$q$), 'ok:0');
+select t_eq('convite: anónimo não vê nenhum', t_as('anon', 'select * from couples'), 'ok:0');
+select t_eq('convite: email por confirmar não vê', t_as('6', 'select * from couples'), 'ok:0');
+select t_eq('convite: email por confirmar não aceita', t_as('6', $q$update couples set user2_id = '00000000-0000-0000-0000-000000000006', status = 'active' where id = 4$q$), 'ok:0');
+select t_eq('convite: email antigo na sessão não vê', t_as('7', 'select * from couples'), 'ok:0');
+select t_eq('convite: já rejeitado não se vê', t_as('5', 'select * from couples'), 'ok:0');
+select t_eq('convite: convidado não troca quem convidou', t_as('f', $q$update couples set user2_id = '00000000-0000-0000-0000-00000000000f', user1_id = '00000000-0000-0000-0000-00000000000b' where id = 3$q$), 'PT403');
+select t_eq('convite: convidado não põe outra pessoa', t_as('f', $q$update couples set user2_id = '00000000-0000-0000-0000-00000000000b', status = 'active' where id = 3$q$), 'PT403');
+savepoint s;
+select t_eq('convite: convidado não o apaga antes de responder', t_as('f', 'delete from couples where id = 3'), :'apagar_convite');
+rollback to s;
 select t_eq('convite: criar', t_as('9', $q$insert into couples (user1_id, user1_email, user2_email, status) values ('00000000-0000-0000-0000-000000000009', '9@t', '8@t', 'pending') returning *$q$), 'ok:1');
 select t_eq('convite: abrir preenche user2_id', t_as('f', $q$update couples set user2_id = '00000000-0000-0000-0000-00000000000f' where id = 3$q$), 'ok:1');
 select t_eq('convite: aceitar', t_as('f', $q$update couples set user2_id = '00000000-0000-0000-0000-00000000000f', status = 'active' where id = 3 returning *$q$), 'ok:1');
+select t_eq('convite: aceite, vê o casal', t_as('f', $q$select * from couples where id = 3 and status = 'active'$q$), 'ok:1');
 select t_eq('convite: outro rejeita', t_as('8', $q$update couples set user2_id = '00000000-0000-0000-0000-000000000008', status = 'rejected' where user2_email = '8@t'$q$), 'ok:1');
 select t_eq('dissolver casal', t_as('a', 'delete from couples where id = 1'), 'ok:1');
 

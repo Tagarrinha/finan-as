@@ -75,9 +75,12 @@ export default function CoupleMode({ userId, userEmail, userName, expCats, accen
 
   async function loadCouple() {
     setLoading(true);
-    const {data:c} = await supabase.from("couples").select("*")
+    const {data:rows} = await supabase.from("couples").select("*")
       .or(`user1_id.eq.${userId},user2_id.eq.${userId},user2_email.eq.${userEmail}`)
-      .order("created_at",{ascending:false}).limit(1).maybeSingle();
+      .in("status",["active","pending"])
+      .order("created_at",{ascending:false});
+    // Um convite novo não pode esconder o casal ativo
+    const c = rows?.find(x=>x.status==="active") ?? rows?.[0];
     if(c){
       if(c.user2_email===userEmail&&!c.user2_id&&c.user1_id!==userId){
         await supabase.from("couples").update({user2_id:userId}).eq("id",c.id);

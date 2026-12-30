@@ -72,6 +72,23 @@ $$;
 revoke all on function private.is_active_couple_member from public;
 grant execute on function private.is_active_couple_member to anon, authenticated;
 
+-- Email atual e confirmado de quem chama, lido de auth.users. O email dentro da
+-- sessão não serve: pode estar desatualizado ou por confirmar.
+create or replace function private.current_email()
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select lower(u.email)
+  from auth.users u
+  where u.id = (select auth.uid())
+    and u.email_confirmed_at is not null;
+$$;
+revoke all on function private.current_email from public;
+grant execute on function private.current_email to anon, authenticated;
+
 -- ---------- couples: ninguém fica num casal sem aceitar ----------
 -- Sem isto, um atacante criava um casal "ativo" com o user2_id da vítima e
 -- passava em qualquer verificação de pertença.
@@ -82,7 +99,7 @@ set search_path = ''
 as $$
 declare
   v_uid uuid := auth.uid();
-  v_email text := lower(auth.jwt() ->> 'email');
+  v_email text;
 begin
   -- Só limita pedidos da app. Service role e SQL Editor não são afetados.
   if coalesce(auth.jwt() ->> 'role', current_user::text) not in ('anon', 'authenticated') then
@@ -92,6 +109,8 @@ begin
   if v_uid is null then
     raise exception 'Authentication required' using errcode = 'PT401';
   end if;
+
+  v_email := private.current_email();
 
   if tg_op = 'INSERT' then
     if new.user1_id is distinct from v_uid
@@ -142,17 +161,39 @@ create trigger guard_couples
 
 -- ---------- Políticas restritivas ----------
 -- Somam-se (AND) às políticas existentes: só podem apertar o acesso, nunca abrir.
+-- A exceção são as duas políticas de convite em couples, que são permissivas.
 drop policy if exists couples_participants_only on public.couples;
 create policy couples_participants_only on public.couples
   as restrictive for all to anon, authenticated
   using (
     (select auth.uid()) in (user1_id, user2_id)
-    or (user2_id is null and lower(user2_email) = lower((select auth.jwt()) ->> 'email'))
+    or (status = 'pending' and user2_id is null and lower(user2_email) = (select private.current_email()))
   )
   with check (
     (select auth.uid()) in (user1_id, user2_id)
-    or (user2_id is null and lower(user2_email) = lower((select auth.jwt()) ->> 'email'))
+    or (status = 'pending' and user2_id is null and lower(user2_email) = (select private.current_email()))
   );
+
+-- A política couples_members só mostra o casal a user1_id e user2_id. Num convite
+-- por aceitar, user2_id é NULL, por isso a pessoa convidada não o via nem o podia
+-- aceitar. Estas duas abrem só isso: o convite pendente dirigido ao seu email.
+-- O trigger guard_couples continua a limitar o que pode mudar na linha.
+drop policy if exists couples_invitee_select on public.couples;
+create policy couples_invitee_select on public.couples
+  for select to authenticated
+  using (
+    status = 'pending' and user2_id is null
+    and lower(user2_email) = (select private.current_email())
+  );
+
+drop policy if exists couples_invitee_answer on public.couples;
+create policy couples_invitee_answer on public.couples
+  for update to authenticated
+  using (
+    status = 'pending' and user2_id is null
+    and lower(user2_email) = (select private.current_email())
+  )
+  with check (user2_id = (select auth.uid()));
 
 drop policy if exists couple_expenses_active_members_only on public.couple_expenses;
 create policy couple_expenses_active_members_only on public.couple_expenses
@@ -175,6 +216,8 @@ create policy recurring_expenses_own_only on public.recurring_expenses
   using (user_id = (select auth.uid()))
   with check (user_id = (select auth.uid()));
 
+-- expenses_own também aceita from_couple = true no with check, por isso remover só
+-- allow_couple_expense_insert não chegava: as regras abaixo é que fecham as duas.
 -- expenses: cada pessoa só lê, cria e altera as suas. O DELETE fica para o passo 2,
 -- porque a app publicada ainda pode apagar daqui a cópia do parceiro.
 drop policy if exists allow_couple_expense_insert on public.expenses;

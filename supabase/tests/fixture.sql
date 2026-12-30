@@ -1,6 +1,6 @@
 -- Imitação local do Supabase, só para testes. O esquema real não está no
--- repositório: tabelas deduzidas do código, políticas largas de propósito, para
--- provar que as migrations protegem mesmo com o pior ponto de partida.
+-- repositório: as tabelas foram deduzidas do código. As políticas estão à parte,
+-- em policies_production.sql e policies_worst.sql.
 create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin bypassrls;
@@ -10,6 +10,13 @@ create function auth.jwt() returns jsonb language sql stable
   as $$ select nullif(current_setting('request.jwt.claims', true), '')::jsonb $$;
 create function auth.uid() returns uuid language sql stable
   as $$ select (auth.jwt() ->> 'sub')::uuid $$;
+create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz);
+insert into auth.users
+  select ('00000000-0000-0000-0000-00000000000' || u)::uuid, u || '@t', now()
+  from unnest(string_to_array('0123456789abcdef', null)) u;
+-- 6 nunca confirmou o email. 7 mudou de email, mas a sessão ainda traz o antigo.
+update auth.users set email_confirmed_at = null where email = '6@t';
+update auth.users set email = 'novo7@t' where email = '7@t';
 alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
 alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
 alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
@@ -32,12 +39,6 @@ alter table public.couple_expenses enable row level security;
 alter table public.couple_recurring_expenses enable row level security;
 alter table public.recurring_expenses enable row level security;
 alter table public.expenses enable row level security;
-create policy aberta on public.couples for all using (true) with check (true);
-create policy aberta on public.couple_expenses for all using (true) with check (true);
-create policy aberta on public.couple_recurring_expenses for all using (true) with check (true);
-create policy aberta on public.recurring_expenses for all using (true) with check (true);
-create policy aberta on public.expenses for all using (true) with check (true);
-create policy allow_couple_expense_insert on public.expenses for insert with check (from_couple = true);
 
 create function public.insert_couple_expense(p_user1_id uuid, p_user2_id uuid, p_descricao text,
   p_valor1 numeric, p_valor2 numeric, p_cat text, p_data date, p_tipo text, p_couple_expense_id bigint)
@@ -51,7 +52,10 @@ $$;
 insert into public.couples (id, user1_id, user2_id, user1_email, user2_email, status) values
   (1, '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-00000000000b', 'a@t', 'b@t', 'active'),
   (2, '00000000-0000-0000-0000-00000000000c', '00000000-0000-0000-0000-00000000000d', 'c@t', 'd@t', 'rejected'),
-  (3, '00000000-0000-0000-0000-00000000000e', null, 'e@t', 'f@t', 'pending');
+  (3, '00000000-0000-0000-0000-00000000000e', null, 'e@t', 'f@t', 'pending'),
+  (4, '00000000-0000-0000-0000-00000000000e', null, 'e@t', '6@t', 'pending'),
+  (5, '00000000-0000-0000-0000-00000000000e', null, 'e@t', '7@t', 'pending'),
+  (6, '00000000-0000-0000-0000-00000000000e', null, 'e@t', '5@t', 'rejected');
 insert into public.couple_expenses (id, couple_id, descricao, valor, cat, tipo, data, split_user1, split_user2, liquidado) values
   (1, 1, 'renda', 10, 'casa', null, '2026-12-01', 6, 4, true),
   (2, 1, 'luz', 8, 'casa', 'desejo', '2026-12-02', 4, 4, false),
