@@ -82,10 +82,6 @@ export default function CoupleMode({ userId, userEmail, userName, expCats, accen
     // Um convite novo não pode esconder o casal ativo
     const c = rows?.find(x=>x.status==="active") ?? rows?.[0];
     if(c){
-      if(c.user2_email===userEmail&&!c.user2_id&&c.user1_id!==userId){
-        await supabase.from("couples").update({user2_id:userId}).eq("id",c.id);
-        c.user2_id=userId;
-      }
       setCouple(c as Couple);
       if(c.status==="active"){
         const [expR,accR,setR,recR,notifR]=await Promise.all([
@@ -106,10 +102,11 @@ export default function CoupleMode({ userId, userEmail, userName, expCats, accen
   }
 
   async function sendInvite() {
-    if(!inviteEmail.trim()||inviteEmail===userEmail){setInviteErr("Email inválido.");return;}
+    const email=inviteEmail.trim().toLowerCase();
+    if(!email||email===userEmail.toLowerCase()){setInviteErr("Email inválido.");return;}
     setInviting(true);setInviteErr("");
     const {data,error}=await supabase.from("couples").insert({
-      user1_id:userId,user1_email:userEmail,user2_email:inviteEmail.trim().toLowerCase(),status:"pending"
+      user1_id:userId,user1_email:userEmail,user2_email:email,status:"pending"
     }).select().single();
     if(error){setInviteErr("Erro ao enviar convite.");setInviting(false);return;}
     setCouple(data as Couple);
@@ -119,24 +116,26 @@ export default function CoupleMode({ userId, userEmail, userName, expCats, accen
   async function acceptInvite() {
     if(!couple) return;
     const {data,error}=await supabase.from("couples").update({user2_id:userId,status:"active"}).eq("id",couple.id).select().single();
-    if(!error&&data){
-      setCouple(data as Couple);
-      const {data:acc}=await supabase.from("couple_account").insert({couple_id:couple.id,saldo:0,contribuicao_user1:0,contribuicao_user2:0}).select().single();
-      if(acc) setAccount(acc as CoupleAccount);
-    }
+    if(error||!data){setInviteErr("Não foi possível aceitar o convite.");return;}
+    setInviteErr("");
+    setCouple(data as Couple);
+    const {data:acc}=await supabase.from("couple_account").insert({couple_id:couple.id,saldo:0,contribuicao_user1:0,contribuicao_user2:0}).select().single();
+    if(acc) setAccount(acc as CoupleAccount);
   }
 
   async function rejectInvite() {
     if(!couple) return;
-    await supabase.from("couples").update({status:"rejected"}).eq("id",couple.id);
+    const {error}=await supabase.from("couples").update({user2_id:userId,status:"rejected"}).eq("id",couple.id).select().single();
+    if(error){setInviteErr("Não foi possível rejeitar o convite.");return;}
     setCouple(null);
   }
 
 // As contas, os valores e a permissão são decididos na base de dados (RPC).
 async function syncToPersonal(e: CoupleExpense) {
   setSyncMsg("A sincronizar com contas pessoais...");
-  const { error } = await supabase.rpc("sync_couple_expense", { p_couple_expense_id: e.id });
-  setSyncMsg(error ? "⚠️ Sincronização falhou." : "✓ Registado nas contas pessoais de ambos!");
+  // Devolve true quando copiou; false se na base de dados não estiver liquidada
+  const { data: copied, error } = await supabase.rpc("sync_couple_expense", { p_couple_expense_id: e.id });
+  setSyncMsg(error || !copied ? "⚠️ Sincronização falhou." : "✓ Registado nas contas pessoais de ambos!");
   setTimeout(() => setSyncMsg(""), 3500);
 }
 
@@ -169,7 +168,12 @@ async function syncToPersonal(e: CoupleExpense) {
   }
 
   async function marcarLiquidado(e: CoupleExpense) {
-  await supabase.from("couple_expenses").update({liquidado:true}).eq("id",e.id);
+  const { error } = await supabase.from("couple_expenses").update({liquidado:true}).eq("id",e.id).select().single();
+  if (error) {
+    setSyncMsg("⚠️ Não foi possível liquidar a despesa.");
+    setTimeout(() => setSyncMsg(""), 3500);
+    return;
+  }
   setExpenses(p=>p.map(x=>x.id===e.id?{...x,liquidado:true}:x));
   // Notifica o parceiro
   const partnerId = isUser1 ? couple!.user2_id : couple!.user1_id;
@@ -254,14 +258,20 @@ async function saveOrcamento() {
   const pt = Number(form.splitPartner)||0;
   const s1 = isUser1local ? my : pt;
   const s2 = isUser1local ? pt : my;
-  await supabase.from("couple_expenses").update({
+  const { error: updateError } = await supabase.from("couple_expenses").update({
     descricao: form.descricao.trim(),
     valor: total, cat: form.cat, subcat: form.subcat,
     tipo: form.tipo, data: form.data,
     split_user1: s1, split_user2: s2,
     liquidado: form.liquidado,
     pago_por: form.pagoPor === "me" ? userId : (isUser1local ? couple!.user2_id : couple!.user1_id),
-  }).eq("id", editingExpenseId);
+  }).eq("id", editingExpenseId).select().single();
+  if (updateError) {
+    setSaving(false);
+    setSyncMsg("⚠️ Não foi possível guardar a despesa.");
+    setTimeout(() => setSyncMsg(""), 3500);
+    return;
+  }
   // Atualiza as cópias pessoais, ou apaga-as se deixou de estar liquidada
   const { error: syncError } = await supabase.rpc("sync_couple_expense", { p_couple_expense_id: editingExpenseId });
   if (syncError) {
@@ -371,6 +381,7 @@ const jointBalance = totalContributions - totalSettledExpenses;
             <div style={{fontSize:36,marginBottom:12}}>💌</div>
             <div style={{fontSize:16,fontWeight:800,color:"#f1f5f9",marginBottom:8}}>Tens um convite!</div>
             <div style={{fontSize:13,color:subtext,marginBottom:20,lineHeight:1.6}}><strong style={{color:accent}}>{couple.user1_email}</strong> convidou-te para o Modo Casal.</div>
+            {inviteErr&&<div style={{fontSize:12,color:"#f87171",marginBottom:10}}>⚠️ {inviteErr}</div>}
             <div style={{display:"flex",gap:10}}>
               <button onClick={acceptInvite} style={{flex:1,padding:"12px 0",background:`linear-gradient(135deg,${accent},${accentDark})`,border:"none",borderRadius:9,color:"#fff",fontWeight:700,fontSize:14,cursor:"pointer",fontFamily:"'Sora',sans-serif"}}>✓ Aceitar</button>
               <button onClick={rejectInvite} style={{flex:1,padding:"12px 0",background:"rgba(239,68,68,0.08)",border:"1px solid rgba(239,68,68,0.2)",borderRadius:9,color:"#f87171",fontWeight:700,fontSize:14,cursor:"pointer",fontFamily:"'Sora',sans-serif"}}>✕ Rejeitar</button>

@@ -29,9 +29,4 @@ begin
   end if;
 end $$;
 
-drop policy if exists expenses_own_delete on public.expenses;
-create policy expenses_own_delete on public.expenses
-  as restrictive for delete to anon, authenticated
-  using (user_id = (select auth.uid()));
-
 commit;

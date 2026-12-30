@@ -111,22 +111,29 @@ begin
   end if;
 
   v_email := private.current_email();
+  if v_email is null then
+    raise exception 'Confirmed email required' using errcode = 'PT403';
+  end if;
 
   if tg_op = 'INSERT' then
     if new.user1_id is distinct from v_uid
        or lower(new.user1_email) is distinct from v_email
        or new.user2_id is not null
-       or new.status is distinct from 'pending' then
+       or new.status is distinct from 'pending'
+       -- Guardado sempre em minúsculas e sem espaços, para bater certo com auth.users.
+       or coalesce(new.user2_email, '') = ''
+       or new.user2_email is distinct from lower(btrim(new.user2_email))
+       or new.user2_email = v_email then
       raise exception 'Invalid couple invite' using errcode = 'PT403';
     end if;
+    new.created_at := now();
     return new;
   end if;
 
-  if new.id is distinct from old.id
-     or new.user1_id is distinct from old.user1_id
-     or new.user1_email is distinct from old.user1_email
-     or new.user2_email is distinct from old.user2_email then
-    raise exception 'Couple members cannot be changed' using errcode = 'PT403';
+  -- Numa alteração só podem mudar user2_id e status. Comparar a linha inteira
+  -- protege também colunas que venham a ser acrescentadas.
+  if to_jsonb(new) - array['user2_id', 'status'] is distinct from to_jsonb(old) - array['user2_id', 'status'] then
+    raise exception 'Couple data cannot be changed' using errcode = 'PT403';
   end if;
 
   -- user2_id só pode ser preenchido pela própria pessoa convidada.
@@ -218,8 +225,7 @@ create policy recurring_expenses_own_only on public.recurring_expenses
 
 -- expenses_own também aceita from_couple = true no with check, por isso remover só
 -- allow_couple_expense_insert não chegava: as regras abaixo é que fecham as duas.
--- expenses: cada pessoa só lê, cria e altera as suas. O DELETE fica para o passo 2,
--- porque a app publicada ainda pode apagar daqui a cópia do parceiro.
+-- expenses: cada pessoa só lê, cria, altera e apaga as suas.
 drop policy if exists allow_couple_expense_insert on public.expenses;
 
 drop policy if exists expenses_own_select on public.expenses;
@@ -237,6 +243,11 @@ create policy expenses_own_update on public.expenses
   as restrictive for update to anon, authenticated
   using (user_id = (select auth.uid()))
   with check (user_id = (select auth.uid()));
+
+drop policy if exists expenses_own_delete on public.expenses;
+create policy expenses_own_delete on public.expenses
+  as restrictive for delete to anon, authenticated
+  using (user_id = (select auth.uid()));
 
 -- ---------- RPCs novas ----------
 -- Recebem só o ID. Contas, valores e descrição vêm da base de dados, nunca do pedido.

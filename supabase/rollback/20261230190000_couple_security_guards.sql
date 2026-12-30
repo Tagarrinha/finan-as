@@ -1,7 +1,11 @@
 -- Desfaz o passo 1 (desfazer primeiro o passo 2). A app nova deixa de conseguir
 -- sincronizar e apagar despesas do casal: repor antes a versão anterior.
+-- ATENÇÃO: reabre falhas. expenses_own aceita from_couple = true, por isso qualquer
+-- utilizador volta a poder inserir despesas na conta de outro, e a criar casais
+-- falsos. Os convites deixam outra vez de ser visíveis para a pessoa convidada.
 -- De propósito, não repõe allow_couple_expense_insert nem o acesso anónimo a
--- insert_couple_expense: a app não precisa de nenhum dos dois.
+-- insert_couple_expense: a app não precisa de nenhum dos dois. O schema private
+-- fica, vazio.
 begin;
 drop function if exists public.sync_couple_expense;
 drop function if exists public.delete_couple_expense;
@@ -9,6 +13,7 @@ drop function if exists private.lock_couple_expense;
 drop policy if exists expenses_own_select on public.expenses;
 drop policy if exists expenses_own_insert on public.expenses;
 drop policy if exists expenses_own_update on public.expenses;
+drop policy if exists expenses_own_delete on public.expenses;
 drop policy if exists recurring_expenses_own_only on public.recurring_expenses;
 drop policy if exists couple_recurring_active_members_only on public.couple_recurring_expenses;
 drop policy if exists couple_expenses_active_members_only on public.couple_expenses;

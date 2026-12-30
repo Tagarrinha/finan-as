@@ -12,5 +12,4 @@ begin
     execute format('grant execute on function %s to authenticated', f);
   end loop;
 end $$;
-drop policy if exists expenses_own_delete on public.expenses;
 commit;
