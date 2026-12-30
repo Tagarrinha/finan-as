@@ -4,13 +4,18 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const RESEND_API_KEY = "re_CDJr9QBs_CMnD4n7aNtXJLVdyypxKJSSD";
+const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")?.trim();
 const FROM_EMAIL = "hello@myownfintrack.app";
 const APP_NAME = "MyOwnFintrack";
 const APP_URL = "https://myownfintrack.app";
 
 serve(async (req) => {
   try {
+    // Um valor mal formado faria o fetch incluir a chave na mensagem de erro
+    if (!RESEND_API_KEY || !/^[\x21-\x7E]+$/.test(RESEND_API_KEY)) {
+      throw new Error("RESEND_API_KEY is not configured or is invalid");
+    }
+
     const body = await req.json();
     const record = body.record;
 
@@ -279,20 +284,21 @@ serve(async (req) => {
         subject: `Bem-vindo ao ${APP_NAME} — 14 dias Premium grátis 🎉`,
         html,
       }),
+    }).catch(() => {
+      throw new Error("Resend request failed");
     });
 
-    const data = await res.json();
     if (!res.ok) {
-      console.error("Resend error:", data);
-      return new Response(JSON.stringify({ error: data }), { status: 500 });
+      console.error("Resend error: status", res.status);
+      return new Response(JSON.stringify({ error: "Email sending failed" }), { status: 500 });
     }
 
-    return new Response(JSON.stringify({ success: true, id: data.id }), {
+    return new Response(JSON.stringify({ success: true }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });
   } catch (err) {
     console.error("Function error:", err);
-    return new Response(JSON.stringify({ error: String(err) }), { status: 500 });
+    return new Response(JSON.stringify({ error: "Internal error" }), { status: 500 });
   }
 });

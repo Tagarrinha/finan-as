@@ -7,7 +7,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const RESEND_API_KEY = "re_CDJr9QBs_CMnD4n7aNtXJLVdyypxKJSSD";
+const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")?.trim();
 const FROM_EMAIL = "hello@myownfintrack.app";
 const APP_NAME = "MyOwnFintrack";
 const APP_URL = "https://myownfintrack.app";
@@ -35,6 +35,11 @@ const CAT_ICONS: Record<string, string> = {
 
 serve(async (req) => {
   try {
+    // Um valor mal formado faria o fetch incluir a chave na mensagem de erro
+    if (!RESEND_API_KEY || !/^[\x21-\x7E]+$/.test(RESEND_API_KEY)) {
+      throw new Error("RESEND_API_KEY is not configured or is invalid");
+    }
+
     const now = new Date();
     const prevMonth = now.getMonth() === 0 ? 11 : now.getMonth() - 1;
     const prevYear = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
@@ -348,6 +353,8 @@ serve(async (req) => {
               subject: `Relatório de casal — ${monthName} ${prevYear} 💑`,
               html: html1,
             }),
+          }).catch(() => {
+            throw new Error("Resend request failed");
           });
           if (res1.ok) sent++; else errors++;
         }
@@ -364,6 +371,8 @@ serve(async (req) => {
               subject: `Relatório de casal — ${monthName} ${prevYear} 💑`,
               html: html2,
             }),
+          }).catch(() => {
+            throw new Error("Resend request failed");
           });
           if (res2.ok) sent++; else errors++;
         }
@@ -381,6 +390,6 @@ serve(async (req) => {
 
   } catch (err) {
     console.error("Function error:", err);
-    return new Response(JSON.stringify({ error: String(err) }), { status: 500 });
+    return new Response(JSON.stringify({ error: "Internal error" }), { status: 500 });
   }
 });
