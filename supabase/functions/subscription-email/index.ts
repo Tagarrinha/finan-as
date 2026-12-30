@@ -209,6 +209,6 @@ serve(async (req) => {
     });
   } catch (err) {
     console.error("Function error:", err);
-    return new Response(JSON.stringify({ error: String(err) }), { status: 500 });
+    return new Response(JSON.stringify({ error: "Internal error" }), { status: 500 });
   }
 });
