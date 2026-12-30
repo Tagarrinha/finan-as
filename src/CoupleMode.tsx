@@ -129,37 +129,11 @@ export default function CoupleMode({ userId, userEmail, userName, expCats, accen
     setCouple(null);
   }
 
+// As contas, os valores e a permissão são decididos na base de dados (RPC).
 async function syncToPersonal(e: CoupleExpense) {
   setSyncMsg("A sincronizar com contas pessoais...");
-  try {
-    const { data: existing } = await supabase
-      .from("expenses")
-      .select("id")
-      .eq("couple_expense_id", e.id);
-    
-    if (existing && existing.length > 0) {
-      setSyncMsg("✓ Já sincronizado!");
-      setTimeout(() => setSyncMsg(""), 3500);
-      return;
-    }
-
-    const { error } = await supabase.rpc("insert_couple_expense", {
-      p_user1_id: couple!.user1_id,
-      p_user2_id: couple!.user2_id || null,
-      p_descricao: e.descricao,
-      p_valor1: e.split_user1,
-      p_valor2: e.split_user2,
-      p_cat: e.cat,
-      p_data: e.data,
-      p_tipo: e.tipo || "necessidade",
-      p_couple_expense_id: e.id,
-    });
-
-    if (error) setSyncMsg(`⚠️ Erro: ${error.message}`);
-    else setSyncMsg("✓ Registado nas contas pessoais de ambos!");
-  } catch {
-    setSyncMsg("⚠️ Sincronização falhou.");
-  }
+  const { error } = await supabase.rpc("sync_couple_expense", { p_couple_expense_id: e.id });
+  setSyncMsg(error ? "⚠️ Sincronização falhou." : "✓ Registado nas contas pessoais de ambos!");
   setTimeout(() => setSyncMsg(""), 3500);
 }
 
@@ -205,10 +179,13 @@ async function syncToPersonal(e: CoupleExpense) {
 }
   async function deleteExpense(e: CoupleExpense) {
   if(!window.confirm(`Apagar "${e.descricao}"? Esta despesa será removida das contas pessoais de ambos.`)) return;
-  // Apaga despesas pessoais sincronizadas
-  await supabase.from("expenses").delete().eq("couple_expense_id", e.id);
-  // Apaga despesa conjunta
-  await supabase.from("couple_expenses").delete().eq("id", e.id);
+  // Apaga a despesa conjunta e as cópias pessoais de ambos
+  const { error } = await supabase.rpc("delete_couple_expense", { p_couple_expense_id: e.id });
+  if (error) {
+    setSyncMsg("⚠️ Não foi possível apagar a despesa.");
+    setTimeout(() => setSyncMsg(""), 3500);
+    return;
+  }
   setExpenses(p => p.filter(x => x.id !== e.id));
 }
 
@@ -282,16 +259,11 @@ async function saveOrcamento() {
     liquidado: form.liquidado,
     pago_por: form.pagoPor === "me" ? userId : (isUser1local ? couple!.user2_id : couple!.user1_id),
   }).eq("id", editingExpenseId);
-  // Edge Function trata do delete + re-insert com service role
-  if(form.liquidado) {
-    await supabase.functions.invoke("couple-expense-sync", {
-      body: { couple_expense_id: editingExpenseId, force_resync: true }
-    });
-  } else {
-    // Se não liquidado, apaga as despesas pessoais sincronizadas
-    await supabase.functions.invoke("couple-expense-sync", {
-      body: { couple_expense_id: editingExpenseId, delete_only: true }
-    });
+  // Atualiza as cópias pessoais, ou apaga-as se deixou de estar liquidada
+  const { error: syncError } = await supabase.rpc("sync_couple_expense", { p_couple_expense_id: editingExpenseId });
+  if (syncError) {
+    setSyncMsg("⚠️ Sincronização falhou.");
+    setTimeout(() => setSyncMsg(""), 3500);
   }
   setExpenses(p => p.map(x => x.id === editingExpenseId
     ? {...x, descricao:form.descricao.trim(), valor:total, cat:form.cat, subcat:form.subcat, tipo:form.tipo, data:form.data, split_user1:s1, split_user2:s2, liquidado:form.liquidado, pago_por: form.pagoPor === "me" ? userId : (isUser1local ? couple!.user2_id : couple!.user1_id)}

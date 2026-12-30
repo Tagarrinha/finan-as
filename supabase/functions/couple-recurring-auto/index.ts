@@ -26,7 +26,7 @@ serve(async (req) => {
     // Busca todas as recorrentes conjuntas vencidas e ativas
     const { data: dueItems, error, status } = await supabase
       .from("couple_recurring_expenses")
-      .select("*, couples(user1_id, user2_id)")
+      .select("*, couples(user1_id, user2_id, status)")
       .eq("ativa", true)
       .lte("proxima_data", today);
 
@@ -45,7 +45,8 @@ serve(async (req) => {
     for (const r of dueItems) {
       try {
         const couple = r.couples;
-        if (!couple) continue;
+        // Sem casal ativo não há quem tenha aceitado estas despesas.
+        if (couple?.status !== "active") continue;
 
         const total = Number(r.valor);
         const s1 = Number(r.split_user1) || total / 2;
