@@ -1,0 +1,6 @@
+# Usado por `supabase functions deploy`. Não usar `supabase config push`:
+# este ficheiro não descreve o resto da configuração do projeto.
+
+# O Stripe não envia um JWT do Supabase. A função valida a assinatura do Stripe.
+[functions.stripe-webhook]
+verify_jwt = false

@@ -37,7 +37,14 @@ async function sendSubscriptionEmail(userId: string, plan: string) {
 
 serve(async (req) => {
   const signature = req.headers.get("stripe-signature");
-  const webhookSecret = Deno.env.get("STRIPE_WEBHOOK_SECRET")!;
+  const webhookSecret = Deno.env.get("STRIPE_WEBHOOK_SECRET");
+
+  // A função é pública (verify_jwt = false em supabase/config.toml):
+  // a assinatura do Stripe é a única proteção, por isso sem segredo nada passa.
+  if (!webhookSecret) {
+    console.error("STRIPE_WEBHOOK_SECRET is not configured");
+    return new Response("Webhook not configured", { status: 500 });
+  }
 
   if (!signature) {
     return new Response("No signature", { status: 400 });
@@ -47,10 +54,12 @@ serve(async (req) => {
 
   try {
     const body = await req.text();
-    event = stripe.webhooks.constructEvent(body, signature, webhookSecret);
+    // Em Deno a verificação tem de ser assíncrona: constructEvent falha sempre
+    event = await stripe.webhooks.constructEventAsync(body, signature, webhookSecret);
   } catch (err) {
-    console.error("Webhook signature verification failed:", err);
-    return new Response(`Webhook Error: ${err}`, { status: 400 });
+    // O erro do Stripe inclui o corpo do pedido: regista só o tipo
+    console.error("Webhook signature verification failed:", err instanceof Error ? err.name : "unknown");
+    return new Response("Invalid signature", { status: 400 });
   }
 
   console.log("Stripe event received:", event.type);
