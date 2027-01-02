@@ -10,10 +10,13 @@ M1=migrations/20261230190000_couple_security_guards.sql
 M2=migrations/20261230190100_couple_security_lockdown.sql
 
 suite() {
-  local mode="$1" D base=regra_base apagar=ok:1 politicas=regra_base,regra_base,regra_base,regra_base,regra_base
+  # politicas_finais: as que restam depois do rollback. allow_couple_expense_insert existe
+  # no início (policies_*.sql), mas falta aqui de propósito: o passo 1 remove-a e o
+  # rollback não a repõe.
+  local mode="$1" D base=regra_base apagar=ok:1 politicas_finais=regra_base,regra_base,regra_base,regra_base,regra_base
   if [ "$mode" = production ]; then
     base=expenses_own apagar=ok:0
-    politicas=couple_expenses_members,couple_recurring_members,couples_members,expenses_own,recurring_own
+    politicas_finais=couple_expenses_members,couple_recurring_members,couples_members,expenses_own,recurring_own
   fi
   D="$(mktemp -d)"
   trap '"$PG_BIN/pg_ctl" -D "'"$D"'/data" stop -m immediate >/dev/null 2>&1 || true; rm -rf "'"$D"'"' EXIT
@@ -21,7 +24,7 @@ suite() {
   "$PG_BIN/pg_ctl" -D "$D/data" -o "-c listen_addresses='' -k $D" -l "$D/log" -w start >/dev/null
   as() { # utilizador, resto dos argumentos do psql
     local user="$1"; shift
-    "$PSQL" -X -q -t -h "$D" -U "$user" -d postgres -v ON_ERROR_STOP=1 -v apagar_convite="$apagar" -v politicas="$politicas" "$@" 2>&1 >/dev/null |
+    "$PSQL" -X -q -t -h "$D" -U "$user" -d postgres -v ON_ERROR_STOP=1 -v apagar_convite="$apagar" -v politicas_finais="$politicas_finais" "$@" 2>&1 >/dev/null |
       sed -E "s/^psql:[^ ]+ //; s/^NOTICE:  //; /skipping$|converted to/d; s/^/[$mode] /"
   }
   run() { as postgres -f "$1"; }
@@ -37,6 +40,7 @@ suite() {
   run tests/fixture.sql
   run "tests/policies_$mode.sql"
   sql "select t_eq('servidor $("$PG_BIN/postgres" --version | grep -oE '[0-9]+\.[0-9]+' | head -1), postgres sem superutilizador', (select rolsuper::text from pg_roles where rolname = current_user), 'false')"
+  sql "select t_eq('antes: allow_couple_expense_insert existe', (select count(*)::text from pg_policies where policyname = 'allow_couple_expense_insert'), '1')"
   run tests/before.sql
   run "tests/before_$mode.sql"
 
@@ -49,6 +53,7 @@ suite() {
   sql "alter function outro_nome rename to insert_couple_expense"
 
   run "$M1"
+  sql "select t_eq('passo 1: allow_couple_expense_insert removida', (select count(*)::text from pg_policies where policyname = 'allow_couple_expense_insert'), '0')"
   run tests/step1.sql
   run tests/couple_account.sql
   run tests/isolation.sql
@@ -61,6 +66,14 @@ suite() {
   for i in 1 2 3 4 5 6 7 8 9 10; do sql "select t_eq('simultâneo $i', t_as('a', 'select sync_couple_expense(1)'), 'ok:1')" & pids+=($!); done
   for i in "${pids[@]}"; do wait "$i"; done
   sql "select t_eq('simultâneo: uma cópia por pessoa', (select count(*) || '/' || count(distinct user_id) from expenses where couple_expense_id = 1), '2/2')"
+
+  # Dez aceitações do mesmo convite ao mesmo tempo: um casal e uma conta.
+  sql "insert into couples (id, user1_id, user1_email, user2_email) values (50, u('c'), 'c@t', '8@t')"
+  pids=()
+  for i in 1 2 3 4 5 6 7 8 9 10; do sql "select t_eq('aceitar ao mesmo tempo $i', t_as('8', format('update couples set user2_id = %L, status = ''active'' where id = 50', u('8'))), 'ok:1')" & pids+=($!); done
+  for i in "${pids[@]}"; do wait "$i"; done
+  sql "select t_eq('aceitar ao mesmo tempo: um casal ativo e uma conta', (select status || ' ' || (select count(*) from couple_account where couple_id = 50) from couples where id = 50), 'active 1')"
+  sql "delete from couples where id = 50"
 
   # Repetir o passo 1 depois do passo 2 não pode reabrir a RPC antiga.
   run "$M1"
