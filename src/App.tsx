@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect, ReactNode, CSSProperties } from "react";
 import { createClient, User as SBUser } from "@supabase/supabase-js";
+import { isRecovering, linkExpired } from "./passwordRecovery"; // antes de tudo o que importa ./supabase
 import RecurringExpenses, { RecurringExpense } from "./RecurringExpenses";
 import SavingsGoals, { SavingsGoal } from "./SavingsGoals";
 import MonthComparison from "./MonthComparison";
@@ -10,6 +11,7 @@ import ExportData from "./ExportData";
 import SubscriptionModal from "./SubscriptionModal";
 import { usePlan } from "./usePlan";
 import OnboardingFlow from "./OnboardingFlow";
+import { ForgotPassword, NewPassword } from "./PasswordReset";
 
 type TypeKey = "necessidade"|"desejo"|"investimento";
 type ThemeKey = "original"|"aurora"|"ocean"|"nebula"|"verde"|"premium";
@@ -491,11 +493,11 @@ const FEATURES=[
 // ============================================================
 
 function WelcomeScreen() {
-  const [mode, setMode] = useState<"welcome" | "login" | "register">("welcome");
+  const [mode, setMode] = useState<"welcome" | "login" | "register" | "forgot">(linkExpired ? "login" : "welcome");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(linkExpired ? "Este link expirou ou já foi usado. Para mudares a password, pede um novo em Esqueci a password." : "");
   const [loading, setLoading] = useState(false);
 
   // Escuta mensagens do iframe (landing.html)
@@ -532,6 +534,8 @@ function WelcomeScreen() {
   const inp: CSSProperties = { width: "100%", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 10, padding: "13px 14px", color: "#e2e8f0", fontSize: 14, boxSizing: "border-box", outline: "none", fontFamily: "'Sora',sans-serif" };
   const lbl: CSSProperties = { fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.08em", display: "block", marginBottom: 6 };
 
+  if (mode === "forgot") return <ForgotPassword initialEmail={email} onBack={() => setMode("login")} />;
+
   // ECRÃ LOGIN / REGISTER — mantém o teu design original
   if (mode === "login" || mode === "register") return (
     <div style={{ minHeight: "100vh", background: "#0A0D14", display: "flex", flexDirection: "column", fontFamily: "'Sora',sans-serif" }}>
@@ -567,6 +571,7 @@ function WelcomeScreen() {
             <button onClick={handleAuth} disabled={loading} style={{ width: "100%", padding: "14px 0", background: "linear-gradient(135deg,#5DA9FF,#8B6DFF)", border: "none", borderRadius: 12, color: "#fff", fontWeight: 800, fontSize: 15, cursor: loading ? "not-allowed" : "pointer", fontFamily: "'Sora',sans-serif", opacity: loading ? 0.7 : 1, boxShadow: "0 4px 20px rgba(93,169,255,0.3)" }}>
               {loading ? "A processar..." : mode === "login" ? "Entrar →" : "Criar conta →"}
             </button>
+            {mode === "login" && <button type="button" onClick={() => { setMode("forgot"); setError(""); }} style={{ width: "100%", marginTop: 14, padding: "6px 0", background: "none", border: "none", color: "#94a3b8", fontSize: 13, cursor: "pointer", fontFamily: "'Sora',sans-serif" }}>Esqueci a password</button>}
           </div>
           <div style={{ textAlign: "center", marginTop: 18, fontSize: 11, color: "#1f2937" }}>🔒 Dados privados e encriptados</div>
         </div>
@@ -590,6 +595,7 @@ export default function Financas() {
   const [sbUser,setSbUser]=useState<SBUser|null>(null);
   const [loading,setLoading]=useState(true);
   const [userName,setUserName]=useState("");
+  const [recovering,setRecoveringState]=useState(isRecovering);
   useEffect(()=>{
     supabase.auth.getSession().then(({data:{session}})=>{setSbUser(session?.user||null);if(session?.user)loadProfile(session.user.id);setLoading(false);});
     const {data:{subscription}}=supabase.auth.onAuthStateChange((_,session)=>{setSbUser(session?.user||null);if(session?.user)loadProfile(session.user.id);});
@@ -598,6 +604,7 @@ export default function Financas() {
   async function loadProfile(uid:string){const{data}=await supabase.from("profiles").select("name").eq("id",uid).single();if(data)setUserName(data.name);}
   if(loading)return(<div style={{minHeight:"100vh",background:"#080810",display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"'Sora',sans-serif"}}><div style={{textAlign:"center"}}><div style={{fontSize:40,marginBottom:12}}><img src="/favicon.svg" width="40" height="40" style={{borderRadius:9}}/></div><div style={{fontSize:14,color:"#475569"}}>A carregar...</div></div></div>);
   if(!sbUser)return <WelcomeScreen/>;
+  if(recovering)return <NewPassword email={sbUser.email||""} onDone={()=>setRecoveringState(false)}/>;
   return <MainApp user={sbUser} userName={userName} onLogout={()=>supabase.auth.signOut()}/>;
 }
 
