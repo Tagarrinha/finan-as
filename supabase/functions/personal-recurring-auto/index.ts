@@ -5,6 +5,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { rejectUnlessCron } from "../_shared/cron-auth.ts";
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL")!,
@@ -15,12 +16,16 @@ function nextDate(freq: string, from: string, diasCustom: number | null): string
   const d = new Date(from + "T12:00:00");
   if (freq === "mensal")  d.setMonth(d.getMonth() + 1);
   if (freq === "semanal") d.setDate(d.getDate() + 7);
+  if (freq === "anual")   d.setFullYear(d.getFullYear() + 1);
   if (freq === "custom" && diasCustom) d.setDate(d.getDate() + diasCustom);
   return d.toISOString().slice(0, 10);
 }
 
 serve(async (req) => {
   try {
+    const rejected = await rejectUnlessCron(req);
+    if (rejected) return rejected;
+
     const today = new Date().toISOString().slice(0, 10);
 
     // Busca todas as recorrentes pessoais vencidas e ativas
@@ -44,52 +49,23 @@ serve(async (req) => {
 
     for (const r of dueItems) {
       try {
-        // Verifica se já foi processada hoje (evita duplicados)
-        const { data: existing } = await supabase
-          .from("expenses")
-          .select("id")
-          .eq("user_id", r.user_id)
-          .eq("descricao", r.descricao)
-          .eq("data", today)
-          .eq("valor", r.valor)
-          .eq("world", r.world);
-
-        if (existing && existing.length > 0) {
-          // Já processada hoje, só avança a data
-          const next = nextDate(r.frequencia, r.proxima_data, r.dias_custom);
-          await supabase
-            .from("recurring_expenses")
-            .update({ proxima_data: next })
-            .eq("id", r.id);
-          continue;
-        }
-
-        // Cria a despesa pessoal
-        const { error: expError, status: expStatus } = await supabase
-          .from("expenses")
-          .insert({
-            user_id: r.user_id,
-            descricao: r.descricao,
-            valor: r.valor,
-            cat: r.cat,
-            subcat: r.subcat || "",
-            tipo: r.tipo,
-            data: today,
-            world: r.world,
+        // Cria a despesa e avança a data numa só transação. A função SQL tranca a
+        // recorrente, por isso chamadas repetidas ou simultâneas não duplicam.
+        const { data: result, error: runError, status: runStatus } = await supabase
+          .rpc("process_recurring_expense", {
+            p_id: r.id,
+            p_due: r.proxima_data,
+            p_today: today,
+            p_next: nextDate(r.frequencia, r.proxima_data, r.dias_custom),
           });
 
-        if (expError) {
-          console.error(`Error creating expense for recurring ${r.id}: code`, expError.code, "status", expStatus);
+        if (runError) {
+          console.error(`Error processing recurring ${r.id}: code`, runError.code, "status", runStatus);
           errors++;
           continue;
         }
 
-        // Avança a proxima_data
-        const next = nextDate(r.frequencia, r.proxima_data, r.dias_custom);
-        await supabase
-          .from("recurring_expenses")
-          .update({ proxima_data: next })
-          .eq("id", r.id);
+        if (result !== "created") continue;
 
         processed++;
         console.log(`Processed personal recurring ${r.id}`);

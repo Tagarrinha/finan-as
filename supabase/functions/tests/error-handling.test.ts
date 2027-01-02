@@ -1,5 +1,5 @@
-// Testes do tratamento de erros de couple-expense-sync, couple-recurring-auto
-// e personal-recurring-auto. A base de dados é simulada: nada sai para a rede.
+// Testes do tratamento de erros de couple-expense-sync. As tarefas diárias estão em
+// recurring-auto.test.ts. A base de dados é simulada: nada sai para a rede.
 //
 // npx deno@2 test --no-lock --node-modules-dir=none --allow-env \
 //   --import-map=supabase/functions/tests/import_map.json supabase/functions/tests/
@@ -29,10 +29,6 @@ const EXPENSE = {
   id: "e1", couple_id: "c1", descricao: "SENTINEL_DESC", valor: 10,
   split_user1: 5, split_user2: 5, cat: "casa", data: "2026-01-01", tipo: "necessidade",
 };
-const RECURRING = {
-  ...EXPENSE, id: "r1", user_id: "SENTINEL_USER_1", frequencia: "mensal",
-  proxima_data: "2026-01-01", liquidado_auto: true, world: "pessoal", couples: COUPLE,
-};
 
 type Reply = unknown | (() => never);
 // Chave: "MÉTODO tabela" (ou "POST rpc/nome").
@@ -46,11 +42,7 @@ const networkError = () => {
 // Cada import regista o serve() da função, que o stub guarda.
 await import("../couple-expense-sync/index.ts");
 const sync = takeHandler();
-await import("../couple-recurring-auto/index.ts");
-const couple = takeHandler();
-await import("../personal-recurring-auto/index.ts");
-const personal = takeHandler();
-const handlers = { sync, couple, personal };
+const handlers = { sync };
 
 async function run(handler: keyof typeof handlers, routes: Routes, body = "{}") {
   const logs: string[] = [];
@@ -140,55 +132,3 @@ for (const [name, routes, body, status, expected] of syncUnchanged) {
     noLeak(r);
   });
 }
-
-// ---------- funções recorrentes ----------
-const recurring = [
-  { fn: "couple", name: "couple-recurring-auto", due: "GET couple_recurring_expenses", insert: "POST couple_expenses", inserted: { id: "e1" }, done: "Processed recurring r1" },
-  { fn: "personal", name: "personal-recurring-auto", due: "GET recurring_expenses", insert: "POST expenses", inserted: [], done: "Processed personal recurring r1" },
-] as const;
-
-for (const f of recurring) {
-  const ok: Routes = { [f.due]: [RECURRING], [f.insert]: f.inserted };
-
-  Deno.test(`${f.name}: erro da base de dados ao ler`, async () => {
-    internalError(await run(f.fn, { [f.due]: dbError }), "Error fetching due items: code 23514 status 400");
-  });
-  Deno.test(`${f.name}: falha de rede ao ler`, async () => {
-    internalError(await run(f.fn, { [f.due]: networkError }), "Error fetching due items");
-  });
-  Deno.test(`${f.name}: exceção inesperada`, async () => {
-    // Um objeto em vez de uma lista faz falhar o ciclo, fora do try de cada item.
-    internalError(await run(f.fn, { [f.due]: { length: 1, x: "SENTINEL_DESC" } }), "Function error: TypeError");
-  });
-  Deno.test(`${f.name}: erro ao criar uma despesa`, async () => {
-    const r = await run(f.fn, { ...ok, [f.insert]: dbError });
-    equal(r.status, 200, "status");
-    equal(JSON.parse(r.body), { success: true, processed: 0, errors: 1 }, "resposta");
-    includes(r.logs, "Error creating expense for recurring r1: code 23514 status 400");
-    noLeak(r);
-  });
-  Deno.test(`${f.name}: exceção num item`, async () => {
-    const r = await run(f.fn, { ...ok, [f.due]: [{ ...RECURRING, proxima_data: "SENTINEL_DESC" }] });
-    equal(r.status, 200, "status");
-    equal(JSON.parse(r.body), { success: true, processed: 0, errors: 1 }, "resposta");
-    includes(r.logs, "Error processing item r1: RangeError");
-    noLeak(r);
-  });
-  Deno.test(`${f.name} mantém: processa sem dados pessoais nos logs`, async () => {
-    const r = await run(f.fn, ok);
-    equal(r.status, 200, "status");
-    equal(JSON.parse(r.body), { success: true, processed: 1, errors: 0 }, "resposta");
-    equal(r.logs, f.done, "logs");
-  });
-}
-
-Deno.test("couple-recurring-auto: erro ao sincronizar", async () => {
-  const r = await run("couple", {
-    "GET couple_recurring_expenses": [RECURRING],
-    "POST couple_expenses": { id: "e1" },
-    "POST rpc/insert_couple_expense": dbError,
-  });
-  equal(JSON.parse(r.body), { success: true, processed: 1, errors: 0 }, "resposta");
-  includes(r.logs, "Error syncing expense for recurring r1: code 23514 status 400");
-  noLeak(r);
-});
