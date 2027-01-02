@@ -15,6 +15,7 @@ Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", KEY);
 const SECRETS = [
   "SENTINEL_DESC", "SENTINEL_USER_1", "SENTINEL_USER_2", "SENTINEL_DB_MESSAGE",
   "SENTINEL_DB_DETAILS", "SENTINEL_DB_HINT", "SENTINEL_EXCEPTION", KEY,
+  "SENTINEL_USER_TOKEN",
 ];
 
 const DB_ERROR = {
@@ -24,7 +25,7 @@ const DB_ERROR = {
   hint: "SENTINEL_DB_HINT",
 };
 
-const COUPLE = { id: "c1", user1_id: "SENTINEL_USER_1", user2_id: "SENTINEL_USER_2" };
+const COUPLE = { id: "c1", status: "active", user1_id: "SENTINEL_USER_1", user2_id: "SENTINEL_USER_2" };
 const EXPENSE = {
   id: "e1", couple_id: "c1", descricao: "SENTINEL_DESC", valor: 10,
   split_user1: 5, split_user2: 5, cat: "casa", data: "2026-01-01", tipo: "necessidade",
@@ -43,6 +44,8 @@ const networkError = () => {
   throw new TypeError(`SENTINEL_EXCEPTION error sending request for url (${BASE}/?descricao=eq.SENTINEL_DESC)`);
 };
 
+const SESSION = { Authorization: "Bearer SENTINEL_USER_TOKEN", apikey: "SENTINEL_PUBLIC_KEY" };
+
 // Cada import regista o serve() da função, que o stub guarda.
 await import("../couple-expense-sync/index.ts");
 const sync = takeHandler();
@@ -52,7 +55,7 @@ await import("../personal-recurring-auto/index.ts");
 const personal = takeHandler();
 const handlers = { sync, couple, personal };
 
-async function run(handler: keyof typeof handlers, routes: Routes, body = "{}") {
+async function run(handler: keyof typeof handlers, routes: Routes, body = "{}", headers: Record<string, string> = SESSION) {
   const logs: string[] = [];
   const calls: string[] = [];
   const original = { fetch: globalThis.fetch, log: console.log, error: console.error, warn: console.warn };
@@ -71,7 +74,7 @@ async function run(handler: keyof typeof handlers, routes: Routes, body = "{}") 
     });
   };
   try {
-    const res = await handlers[handler](new Request("http://fn.test", { method: "POST", body }));
+    const res = await handlers[handler](new Request("http://fn.test", { method: "POST", body, headers }));
     return { status: res.status, body: await res.text(), headers: res.headers, logs: logs.join("\n"), calls };
   } finally {
     globalThis.fetch = original.fetch;
@@ -104,42 +107,60 @@ function internalError(r: Result, log: string) {
 }
 
 const id = { couple_expense_id: "e1" };
-const syncOk: Routes = { "GET couple_expenses": EXPENSE, "GET couples": COUPLE };
+const RPC = "POST rpc/sync_couple_expense";
+const rpcError = (code: string, status: number) => () =>
+  new Response(JSON.stringify({ ...DB_ERROR, code }), { status });
 
 // ---------- couple-expense-sync ----------
 const syncErrors: [string, Routes, string, string][] = [
-  ["erro da base de dados ao inserir", { ...syncOk, "POST expenses": dbError }, JSON.stringify(id), "Insert synced expenses failed: code 23514 status 400"],
-  ["falha de rede ao inserir", { ...syncOk, "POST expenses": networkError }, JSON.stringify(id), "Insert synced expenses failed"],
+  ["erro da base de dados", { [RPC]: dbError }, JSON.stringify(id), "Sync couple expense failed: code 23514 status 400"],
+  ["falha de rede", { [RPC]: networkError }, JSON.stringify(id), "Sync couple expense failed"],
   ["JSON inválido", {}, "SENTINEL_EXCEPTION", "Function error: SyntaxError"],
-  ["delete_only com erro da base de dados", { "DELETE expenses": dbError }, JSON.stringify({ ...id, delete_only: true }), "Delete synced expenses failed: code 23514 status 400"],
-  ["delete_only com falha de rede", { "DELETE expenses": networkError }, JSON.stringify({ ...id, delete_only: true }), "Delete synced expenses failed"],
-  ["force_resync com erro ao apagar", { ...syncOk, "DELETE expenses": dbError }, JSON.stringify({ ...id, force_resync: true }), "Delete before resync failed: code 23514 status 400"],
 ];
 for (const [name, routes, body, log] of syncErrors) {
   Deno.test(`couple-expense-sync: ${name}`, async () => {
     const r = await run("sync", routes, body);
     internalError(r, log);
     equal(r.headers.get("Access-Control-Allow-Origin"), "*", "CORS");
-    if (name.startsWith("force_resync")) equal(r.calls, ["DELETE expenses"], "não insere depois de falhar");
   });
 }
 
-const syncUnchanged: [string, Routes, unknown, number, unknown][] = [
-  ["sincroniza", syncOk, id, 200, { success: true }],
-  ["force_resync", syncOk, { ...id, force_resync: true }, 200, { success: true }],
-  ["delete_only", {}, { ...id, delete_only: true }, 200, { success: true, deleted: true }],
-  ["já sincronizada", { ...syncOk, "GET expenses": [{ id: "x" }] }, id, 200, { success: true, skipped: true }],
-  ["sem ID", {}, {}, 400, { error: "Missing couple_expense_id" }],
-  ["despesa inexistente", { "GET couple_expenses": dbError }, id, 404, { error: "Expense not found" }],
+const syncReplies: [string, Routes, unknown, Record<string, string>, number, unknown, string[]][] = [
+  ["sincroniza", { [RPC]: true }, id, SESSION, 200, { success: true, synced: true }, [RPC]],
+  ["ignora delete_only", { [RPC]: true }, { ...id, delete_only: true }, SESSION, 200, { success: true, synced: true }, [RPC]],
+  ["ignora force_resync", { [RPC]: false }, { ...id, force_resync: true }, SESSION, 200, { success: true, synced: false }, [RPC]],
+  ["sem ID", {}, {}, SESSION, 400, { error: "Missing couple_expense_id" }, []],
+  ["sem Authorization", {}, { ...id, delete_only: true }, { apikey: "x" }, 401, { error: "Unauthorized" }, []],
+  ["sem apikey", {}, id, { Authorization: "x" }, 401, { error: "Unauthorized" }, []],
+  ["sessão expirada", { [RPC]: rpcError("PGRST303", 401) }, id, SESSION, 401, { error: "Unauthorized" }, [RPC]],
+  ["só chave pública", { [RPC]: rpcError("42501", 401) }, id, SESSION, 401, { error: "Unauthorized" }, [RPC]],
+  ["casal inativo", { [RPC]: rpcError("PT403", 403) }, id, SESSION, 403, { error: "Couple not active" }, [RPC]],
+  ["não é membro ou não existe", { [RPC]: rpcError("PT404", 404) }, id, SESSION, 404, { error: "Expense not found" }, [RPC]],
 ];
-for (const [name, routes, body, status, expected] of syncUnchanged) {
-  Deno.test(`couple-expense-sync mantém: ${name}`, async () => {
-    const r = await run("sync", routes, JSON.stringify(body));
+for (const [name, routes, body, headers, status, expected, calls] of syncReplies) {
+  Deno.test(`couple-expense-sync: ${name}`, async () => {
+    const r = await run("sync", routes, JSON.stringify(body), headers);
     equal(r.status, status, "status");
     equal(JSON.parse(r.body), expected, "resposta");
+    equal(r.calls, calls, "chamadas à base de dados");
     noLeak(r);
   });
 }
+
+Deno.test("couple-expense-sync: usa a sessão de quem chama, nunca a service role", async () => {
+  const original = globalThis.fetch;
+  let sent = new Headers();
+  globalThis.fetch = (_input, init) => {
+    sent = new Headers(init?.headers);
+    return Promise.resolve(new Response("true"));
+  };
+  try {
+    await handlers.sync(new Request("http://fn.test", { method: "POST", body: JSON.stringify(id), headers: SESSION }));
+  } finally {
+    globalThis.fetch = original;
+  }
+  equal([sent.get("Authorization"), sent.get("apikey")], [SESSION.Authorization, SESSION.apikey], "cabeçalhos");
+});
 
 // ---------- funções recorrentes ----------
 const recurring = [
@@ -191,4 +212,13 @@ Deno.test("couple-recurring-auto: erro ao sincronizar", async () => {
   equal(JSON.parse(r.body), { success: true, processed: 1, errors: 0 }, "resposta");
   includes(r.logs, "Error syncing expense for recurring r1: code 23514 status 400");
   noLeak(r);
+});
+
+Deno.test("couple-recurring-auto: ignora casais que não estão ativos", async () => {
+  for (const status of ["pending", "rejected"]) {
+    const r = await run("couple", {
+      "GET couple_recurring_expenses": [{ ...RECURRING, couples: { ...COUPLE, status } }],
+    });
+    equal(r.calls, ["GET couple_recurring_expenses"], "chamadas");
+  }
 });
